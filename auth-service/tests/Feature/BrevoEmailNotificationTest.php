@@ -7,6 +7,7 @@ use App\Models\Department;
 use App\Models\EmailNotification;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Email\EmailTemplateRegistry;
 use Database\Seeders\DepartmentSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\UserSeeder;
@@ -211,6 +212,11 @@ class BrevoEmailNotificationTest extends TestCase
 
     public function test_transactional_email_job_records_sent_status_and_provider_message_id(): void
     {
+        config([
+            'mail.from.address' => 'noreply@sbsi.tech',
+            'mail.from.name' => 'SBSI',
+        ]);
+
         Http::fake([
             'https://api.brevo.com/v3/smtp/email' => Http::response([
                 'messageId' => 'brevo-message-789',
@@ -223,12 +229,22 @@ class BrevoEmailNotificationTest extends TestCase
             'recipient_email' => 'recipient@example.com',
             'subject' => 'Reset Your Password',
             'template_key' => 'password_reset',
-            'template_id' => '102',
+            'template_id' => 'emails.transactional.password-reset',
             'status' => 'pending',
-            'payload' => ['reset_url' => 'http://localhost/reset'],
+            'payload' => ['reset_url' => 'https://sbsi.tech/reset-password?token=abc'],
         ]);
 
         dispatch_sync(new SendTransactionalEmailJob($notification->id));
+
+        Http::assertSent(function ($request): bool {
+            $data = $request->data();
+
+            return ($data['sender']['email'] ?? null) === 'noreply@sbsi.tech'
+                && ($data['sender']['name'] ?? null) === 'SBSI'
+                && ! isset($data['templateId'])
+                && str_contains((string) ($data['htmlContent'] ?? ''), 'https://sbsi.tech/reset-password?token=abc')
+                && str_contains((string) ($data['textContent'] ?? ''), 'Reset Password');
+        });
 
         $this->assertDatabaseHas('email_notifications', [
             'id' => $notification->id,
@@ -240,5 +256,37 @@ class BrevoEmailNotificationTest extends TestCase
             'provider_message_id' => 'brevo-message-789',
             'event_type' => 'request',
         ]);
+    }
+
+    public function test_all_transactional_templates_render_html_and_plain_text(): void
+    {
+        $registry = app(EmailTemplateRegistry::class);
+
+        $cases = [
+            'welcome_temp_password' => [
+                ['email' => 'user@sbsi.tech', 'first_name' => 'Ada', 'temporary_password' => 'Temp#1234', 'login_url' => 'https://sbsi.tech/login', 'app_name' => 'SBSI'],
+                ['Ada', 'Temp#1234', 'https://sbsi.tech/login'],
+            ],
+            'password_reset' => [
+                ['email' => 'user@sbsi.tech', 'reset_url' => 'https://sbsi.tech/reset-password?token=xyz', 'app_name' => 'SBSI'],
+                ['user@sbsi.tech', 'https://sbsi.tech/reset-password?token=xyz'],
+            ],
+            'email_verification' => [
+                ['email' => 'user@sbsi.tech', 'verification_url' => 'https://sbsi.tech/verify-email?token=v123', 'app_name' => 'SBSI'],
+                ['user@sbsi.tech', 'https://sbsi.tech/verify-email?token=v123'],
+            ],
+            'password_changed_confirmation' => [
+                ['email' => 'user@sbsi.tech', 'first_name' => 'Ada', 'changed_at' => '2026-12-03 01:00:00', 'app_name' => 'SBSI'],
+                ['Ada', '2026-12-03 01:00:00', 'Your Password Was Changed'],
+            ],
+        ];
+
+        foreach ($cases as $templateKey => [$params, $needles]) {
+            $rendered = $registry->render($templateKey, $params);
+            foreach ($needles as $needle) {
+                $this->assertStringContainsString($needle, $rendered['html']);
+                $this->assertStringContainsString($needle, $rendered['text']);
+            }
+        }
     }
 }

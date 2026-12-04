@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft,
@@ -7,7 +7,6 @@ import {
   Check,
   Loader2,
   Save,
-  AlertCircle,
   Search,
   FileText,
   BarChart3,
@@ -18,6 +17,8 @@ import {
 import { roleService } from '@/services/roleService'
 import { permissionService } from '@/services/permissionService'
 import { notifySuccess, notifyApiError } from '@/lib/notify'
+import { usePageLoad } from '@/composables/usePageLoad'
+import ErrorScreen from '@/components/common/ErrorScreen.vue'
 import type { Role, Permission } from '@/types'
 
 const route = useRoute()
@@ -28,9 +29,8 @@ const role = ref<Role | null>(null)
 const allPermissions = ref<Permission[]>([])
 const selectedPermissionIds = ref<number[]>([])
 
-const loading = ref(true)
+const { loading, error, load } = usePageLoad()
 const saving = ref(false)
-const errorMessage = ref('')
 const searchQuery = ref('')
 
 // ─── Subsystem Definitions ────────────────────────────────────────────────────
@@ -116,48 +116,30 @@ const toggleSystemAccess = (systemKey: string) => {
 }
 
 // ─── Load Role and Permissions ────────────────────────────────────────────────
-const loadData = async () => {
-  loading.value = true
-  errorMessage.value = ''
-  try {
-    // 1. Fetch Role Details
-    try {
-      const roleRes = await roleService.getRole(roleId.value)
-      role.value = roleRes.data?.data ?? roleRes.data
-    } catch {
-      // Fallback: fetch from roles list
-      const rolesRes = await roleService.fetchRoles({ per_page: 100 })
-      const list = rolesRes.data?.data ?? rolesRes.data ?? []
-      role.value = list.find((r: Role) => r.id === roleId.value) || null
-    }
+const loadData = (id: number) => load(async () => {
+  const roleResponse = await roleService.getRole(id)
+  const requestedRole = roleResponse.data?.data ?? roleResponse.data
+  if (!requestedRole?.id) throw new Error('Role details are missing')
 
-    if (!role.value) {
-      errorMessage.value = `Role with ID #${roleId.value} not found.`
-      loading.value = false
-      return
-    }
-
-    // 2. Fetch all system permissions (increase limit to ensure everything is fetched)
-    const permsRes = await permissionService.fetchPermissions({ per_page: 250 })
-    const permsData = permsRes.data?.data ?? permsRes.data
-    allPermissions.value = Array.isArray(permsData) ? permsData : []
-
-    // 3. Fetch currently assigned permissions for this role
-    const assignedRes = await roleService.fetchRolePermissions(roleId.value)
-    const assignedData = assignedRes.data?.data ?? assignedRes.data
-    selectedPermissionIds.value = Array.isArray(assignedData)
-      ? assignedData.map((item: any) => (typeof item === 'object' ? item.id : item))
-      : []
-
-    // 4. Load persisted subsystem access
-    loadSystemAccess()
-  } catch (err: any) {
-    console.error('Failed to load role permissions', err)
-    errorMessage.value = err.response?.data?.message || 'Failed to load permissions. Please check connection.'
-  } finally {
-    loading.value = false
+  const [permissions, assignedPermissions] = await Promise.all([
+    permissionService.fetchPermissions({ per_page: 250 }),
+    roleService.fetchRolePermissions(id),
+  ])
+  const permissionData = permissions.data?.data ?? permissions.data
+  const assignedData = assignedPermissions.data?.data ?? assignedPermissions.data
+  if (!Array.isArray(permissionData) || !Array.isArray(assignedData)) {
+    throw new Error('Role permissions are missing')
   }
-}
+
+  return { requestedRole, permissionData, assignedData }
+}, ({ requestedRole, permissionData, assignedData }) => {
+  role.value = requestedRole
+  allPermissions.value = permissionData
+  selectedPermissionIds.value = assignedData.map((permission: Permission | number) =>
+    typeof permission === 'object' ? permission.id : permission,
+  )
+  loadSystemAccess()
+})
 
 // ─── Permission Categorization & Segregation ──────────────────────────────────
 // Group CMS permissions into clean functional modules
@@ -354,21 +336,21 @@ const toggleEntireSystem = (perms: Permission[]) => {
 
 // ─── Save Changes ─────────────────────────────────────────────────────────────
 const handleSave = async () => {
-  if (!role.value) return
+  const currentRole = role.value
+  if (!currentRole) return
+  const systemArray = Array.from(activeSystems.value)
   saving.value = true
-  errorMessage.value = ''
 
   try {
     // 1. Sync backend permissions via API
-    await roleService.syncRolePermissions(role.value.id, selectedPermissionIds.value)
+    await roleService.syncRolePermissions(currentRole.id, selectedPermissionIds.value)
 
     // 2. Persist system access settings to localStorage
-    const systemArray = Array.from(activeSystems.value)
-    localStorage.setItem(`role_system_access_${role.value.id}`, JSON.stringify(systemArray))
+    localStorage.setItem(`role_system_access_${currentRole.id}`, JSON.stringify(systemArray))
 
     // 3. Also write role name system access for cross-module sync with CMS
-    if (role.value.name) {
-      localStorage.setItem(`cms_system_access_${role.value.name}`, JSON.stringify(systemArray))
+    if (currentRole.name) {
+      localStorage.setItem(`cms_system_access_${currentRole.name}`, JSON.stringify(systemArray))
     }
 
     notifySuccess('Role permissions saved successfully')
@@ -380,13 +362,20 @@ const handleSave = async () => {
   }
 }
 
-onMounted(() => {
-  loadData()
-})
+watch(roleId, (id) => {
+  role.value = null
+  loadData(id)
+}, { immediate: true })
 </script>
 
 <template>
-  <div class="space-y-8 pb-16">
+  <ErrorScreen
+    v-if="error"
+    :status="error.status"
+    :title="error.status === 404 ? 'Role not found' : undefined"
+    embedded
+  />
+  <div v-else class="space-y-8 pb-16">
     <!-- Top Navigation Bar -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div class="flex items-center gap-4">
@@ -430,19 +419,13 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- Alert Messages -->
-    <div
-      v-if="errorMessage"
-      class="flex items-center gap-3 p-4 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-sm animate-in fade-in"
-    >
-      <AlertCircle :size="18" class="text-red-600 shrink-0" />
-      <span class="font-medium">{{ errorMessage }}</span>
-    </div>
-
     <!-- Loading State -->
-    <div v-if="loading" class="py-20 flex flex-col items-center justify-center gap-4 bg-white rounded-3xl border border-slate-200 shadow-sm">
-      <Loader2 :size="40" class="animate-spin text-[#252578]" />
-      <p class="text-slate-600 font-semibold text-sm">Loading role details and system permissions...</p>
+    <div v-if="loading" role="status" class="space-y-6 rounded-2xl bg-white p-6 shadow-sm">
+      <span class="sr-only">Loading role permissions</span>
+      <div aria-hidden="true" class="h-6 w-48 animate-pulse rounded-md bg-slate-100" />
+      <div aria-hidden="true" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div v-for="card in 4" :key="card" class="h-32 animate-pulse rounded-xl bg-slate-100" />
+      </div>
     </div>
 
     <template v-else-if="role">

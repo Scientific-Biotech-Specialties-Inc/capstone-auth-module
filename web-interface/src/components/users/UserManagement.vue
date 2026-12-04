@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
+import { ref, onMounted, onUnmounted, watch } from 'vue'
 import { useUsers } from '@/composables/useUsers'
 import { 
   Search, 
   Loader2,
 } from 'lucide-vue-next'
 import ConfirmPasswordModal from '../common/ConfirmPasswordModal.vue'
+import ErrorScreen from '../common/ErrorScreen.vue'
+import PageLoadNotice from '../common/PageLoadNotice.vue'
 import UsersTable from './UsersTable.vue'
 import AssignRoleModal from './AssignRoleModal.vue'
 import AssignBranchModal from './AssignBranchModal.vue'
@@ -17,6 +19,9 @@ const {
   departments,
   branches,
   isLoading,
+  listError,
+  blockingListError,
+  metadataIncomplete,
   pagination,
   filters,
   fetchUsers,
@@ -37,6 +42,9 @@ onMounted(() => {
 
 // ── Search Debounce (300ms) & Direct Filter Watchers ───────────────────────
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
+onUnmounted(() => {
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+})
 
 watch(() => filters.value.search, () => {
   if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
@@ -121,7 +129,8 @@ const handleConfirmStatusToggle = async (password: string) => {
 </script>
 
 <template>
-  <div class="space-y-6 animate-in fade-in duration-500">
+  <ErrorScreen v-if="blockingListError" :status="blockingListError.status" embedded />
+  <div v-else class="space-y-6 animate-in fade-in duration-500">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div>
         <div class="flex items-center gap-3">
@@ -139,6 +148,9 @@ const handleConfirmStatusToggle = async (password: string) => {
         <span>+ Add New User</span>
       </router-link>
     </div>
+
+    <PageLoadNotice v-if="listError" message="Couldn’t load users. Showing the previous results." />
+    <PageLoadNotice v-if="metadataIncomplete" message="Some user filters are unavailable. Reload the page to try again." />
 
     <!-- Unified Search & Filter Toolbar (ONE UI Spec) -->
     <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col lg:flex-row gap-4 items-stretch lg:items-center justify-between">

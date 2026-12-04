@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted } from 'vue'
 import { clearClientAuthState, hasAuthStatusCookie, hasLocalUser } from '@/utils/authState'
+import ErrorScreen from '@/components/common/ErrorScreen.vue'
 import ToastNotification from '@/components/common/ToastNotification.vue'
+import { pageError } from '@/router/errorRecovery'
 
 let authCheckInterval: ReturnType<typeof setInterval>
 
@@ -26,6 +28,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <router-view />
+  <div v-if="!pageError || pageError.restoreCurrentView" v-show="!pageError">
+    <router-view />
+  </div>
+  <ErrorScreen v-if="pageError" :status="pageError.status" />
   <ToastNotification />
 </template>

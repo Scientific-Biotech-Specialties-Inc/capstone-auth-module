@@ -12,6 +12,7 @@ export interface FetchCurrentUserResult {
   user: unknown
   passwordChangeRequired?: boolean
   sessionExpired?: boolean
+  status?: number
 }
 
 export function useAuth() {
@@ -125,7 +126,7 @@ export function useAuth() {
       }
 
       // Network or other failures — keep the current client state intact.
-      return { success: false, user: null }
+      return { success: false, user: null, status: error.response?.status }
     }
   }
 

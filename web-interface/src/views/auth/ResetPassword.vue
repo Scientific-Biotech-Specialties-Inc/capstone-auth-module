@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from '@/composables/useAuth'
-import { Loader2, Eye, EyeOff, CheckCircle2, LockKeyhole } from 'lucide-vue-next'
+import { authService } from '@/services/authService'
+import { Loader2, Eye, EyeOff, CheckCircle2, CheckCircle, LockKeyhole } from 'lucide-vue-next'
 
 const route = useRoute()
 const router = useRouter()
@@ -22,13 +23,23 @@ const form = reactive({
 })
 
 const showPassword = ref(false)
+const minLength = ref(12)
 
-onMounted(() => {
+onMounted(async () => {
   form.token = route.params.token as string || route.query.token as string || ''
   form.email = route.query.email as string || ''
   
   if (!form.token) {
     generalError.value = 'Invalid or missing reset token. Please request a new link.'
+  }
+
+  try {
+    const { data } = await authService.getPasswordPolicy()
+    if (data?.policy?.min_length) {
+      minLength.value = data.policy.min_length
+    }
+  } catch {
+    // Keep default 12-char fallback
   }
 })
 
@@ -36,12 +47,21 @@ const togglePassword = () => {
   showPassword.value = !showPassword.value
 }
 
+const reqLength = computed(() => form.password.length >= minLength.value)
+const reqUpper = computed(() => /[A-Z]/.test(form.password))
+const reqLower = computed(() => /[a-z]/.test(form.password))
+const reqNumber = computed(() => /[0-9]/.test(form.password))
+const reqSymbol = computed(() => /[^A-Za-z0-9]/.test(form.password))
+const passwordValid = computed(() => reqLength.value && reqUpper.value && reqLower.value && reqNumber.value && reqSymbol.value)
+const passwordsMatch = computed(() => form.password_confirmation.length > 0 && form.password === form.password_confirmation)
+
 const handleSubmit = async () => {
+  if (!passwordValid.value || !passwordsMatch.value) return
   await resetPassword(form)
   if (isSuccess.value) {
     setTimeout(() => {
-      router.push('/')
-    }, 3000)
+      router.push('/login')
+    }, 2500)
   }
 }
 </script>
@@ -100,6 +120,28 @@ const handleSubmit = async () => {
               <p v-if="errors.password" class="error-text">
                 {{ errors.password[0] }}
               </p>
+              <div v-if="form.password" class="grid grid-cols-2 gap-1.5 mt-2.5">
+                <div class="requirement-item" :class="{ 'met': reqLength }">
+                  <CheckCircle :size="13" />
+                  <span>{{ minLength }}+ characters</span>
+                </div>
+                <div class="requirement-item" :class="{ 'met': reqUpper }">
+                  <CheckCircle :size="13" />
+                  <span>Uppercase letter</span>
+                </div>
+                <div class="requirement-item" :class="{ 'met': reqLower }">
+                  <CheckCircle :size="13" />
+                  <span>Lowercase letter</span>
+                </div>
+                <div class="requirement-item" :class="{ 'met': reqNumber }">
+                  <CheckCircle :size="13" />
+                  <span>One number</span>
+                </div>
+                <div class="requirement-item" :class="{ 'met': reqSymbol }">
+                  <CheckCircle :size="13" />
+                  <span>Special symbol</span>
+                </div>
+              </div>
             </div>
 
             <!-- Confirm Password Field -->
@@ -114,12 +156,15 @@ const handleSubmit = async () => {
                   required
                 />
               </div>
+              <p v-if="form.password_confirmation && !passwordsMatch" class="error-text">
+                Passwords do not match.
+              </p>
             </div>
 
             <button
               type="submit"
               class="modal-btn"
-              :disabled="isLoading || !!generalError"
+              :disabled="isLoading || !!generalError || !passwordValid || !passwordsMatch"
             >
               <Loader2 v-if="isLoading" class="btn-spinner animate-spin" />
               {{ isLoading ? 'Updating Password...' : 'Reset Password' }}
@@ -333,4 +378,17 @@ const handleSubmit = async () => {
 }
 
 .success-icon { color: #059669; }
+
+.requirement-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #86898b;
+}
+
+.requirement-item.met {
+  color: #059669;
+}
 </style>

@@ -59,10 +59,14 @@ class AppServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('auth', function (Request $request) {
-            return Limit::perMinute(5)->by($request->ip() . '|' . $request->input('email'));
+            $identifier = $request->input('email')
+                ?: ($request->header('X-Session-ID') ?: $request->cookie('session_id', $request->ip()));
+
+            return Limit::perMinute(5)->by($request->ip() . '|' . $identifier);
         });
 
         Gate::define('manage-users', [AdminPolicy::class, 'manageUsers']);
+        Gate::define('manage-password-policy', [AdminPolicy::class, 'managePasswordPolicy']);
         Gate::define('manage-roles', [\App\Policies\RolePolicy::class, 'manage']);
         Gate::define('manage-departments', [\App\Policies\DepartmentPolicy::class, 'manage']);
     }

@@ -34,20 +34,22 @@ class DecryptRsaPayload
             return response()->json(['message' => 'Encryption key expired or invalid. Please refresh the page and try again.'], 400);
         }
 
+        $padding = $request->header('X-Key-Padding') === 'oaep'
+            ? OPENSSL_PKCS1_OAEP_PADDING
+            : OPENSSL_PKCS1_PADDING;
+
         foreach ($fields as $field) {
             if ($request->has($field)) {
                 $encryptedValue = $request->input($field);
                 
                 // Decrypt the value using the private key
                 $decrypted = '';
-                $success = openssl_private_decrypt(base64_decode($encryptedValue), $decrypted, $privateKey);
+                $success = openssl_private_decrypt(base64_decode($encryptedValue), $decrypted, $privateKey, $padding);
 
                 if (!$success) {
                     \Illuminate\Support\Facades\Log::error('RSA Decryption Failed');
                     return response()->json(['message' => 'Failed to decrypt payload.'], 400);
                 }
-
-                \Illuminate\Support\Facades\Log::info("Decrypted $field: '" . $decrypted . "'");
 
                 // Replace the encrypted value with the decrypted one in the request
                 $request->merge([$field => $decrypted]);

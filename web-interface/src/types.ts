@@ -45,7 +45,24 @@ export interface User {
   id: number
   email: string
   is_active: boolean
+  is_password_changed?: boolean
+  password_expired?: boolean
   profile?: UserProfile
+}
+
+export interface PasswordPolicy {
+  min_length: number
+  temp_password_expiry_hours: number
+  max_password_age_days: number
+  password_history_count: number
+  change_cooldown_hours: number
+  force_change_window_minutes: number
+  updated_at?: string | null
+  updated_by?: {
+    id: number
+    email: string
+    name: string
+  } | null
 }
 
 export interface PaginationMeta {

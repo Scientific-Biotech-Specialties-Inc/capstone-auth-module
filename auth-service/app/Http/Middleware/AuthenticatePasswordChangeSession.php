@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Repositories\Contracts\SessionRepositoryInterface;
 use App\Repositories\Contracts\UserRepositoryInterface;
+use App\Services\PasswordPolicyService;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -12,7 +13,8 @@ class AuthenticatePasswordChangeSession
 {
     public function __construct(
         private readonly SessionRepositoryInterface $sessionRepo,
-        private readonly UserRepositoryInterface $userRepo
+        private readonly UserRepositoryInterface $userRepo,
+        private readonly PasswordPolicyService $policyService,
     ) {
     }
 
@@ -34,8 +36,19 @@ class AuthenticatePasswordChangeSession
             return response()->json(['message' => 'Session is inactive or invalid.'], 401);
         }
 
+        if ($this->policyService->isForceChangeWindowExpired($session->created_at ?? null)) {
+            $this->sessionRepo->invalidateSession($sessionId);
+            return response()->json([
+                'message' => 'Your password update session has timed out. Please sign in again to continue.',
+                'code' => 'PASSWORD_CHANGE_WINDOW_EXPIRED',
+            ], 401);
+        }
+
         $user = $this->userRepo->findById($session->user_id, ['profile.role', 'profile.department', 'credentials']);
-        if (!$user || $user->is_password_changed) {
+        $needsPasswordChange = $user && (!$user->is_password_changed || $this->policyService->isPasswordExpired($user));
+        $isDeactivatedAccount = $user && !$user->is_active && $user->is_password_changed;
+
+        if (!$user || !$needsPasswordChange || $isDeactivatedAccount) {
             return response()->json(['message' => 'Unauthenticated. Please log in.'], 401);
         }
 

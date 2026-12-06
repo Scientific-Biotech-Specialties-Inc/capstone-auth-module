@@ -125,6 +125,85 @@ class DelegationService
             'start_date'        => $startDate,
             'end_date'          => $endDate,
             'status'            => $status,
+            'delegation_type'   => 'self',
+            'created_by_user_id' => $actor->id,
+        ]);
+    }
+
+    /**
+     * Admin proxy delegation for an absent or missing role holder.
+     * Allows IT/Super Admins to assign an active delegate for a role
+     * without modifying approval workflows.
+     */
+    public function createAdminDelegation(array $data, User $admin): Delegation
+    {
+        $roleId = (int) $data['role_id'];
+        $delegateUserId = (int) $data['delegate_user_id'];
+        $delegatorUserId = isset($data['delegator_user_id']) && $data['delegator_user_id'] !== ''
+            ? (int) $data['delegator_user_id']
+            : null;
+        $startDate = $data['start_date'];
+        $endDate = $data['end_date'];
+
+        $role = Role::find($roleId);
+        if (!$role) {
+            throw ValidationException::withMessages([
+                'role_id' => ['This role does not exist or has been deleted.'],
+            ]);
+        }
+
+        if ($delegatorUserId !== null && $delegatorUserId === $delegateUserId) {
+            throw ValidationException::withMessages([
+                'delegate_user_id' => ['The delegator and delegate cannot be the same user.'],
+            ]);
+        }
+
+        $delegate = User::with('profile')->find($delegateUserId);
+        if (!$delegate || !$delegate->is_active) {
+            throw ValidationException::withMessages([
+                'delegate_user_id' => ['The selected user must be an active account.'],
+            ]);
+        }
+
+        if ($delegatorUserId !== null) {
+            $circular = Delegation::currentlyActive()
+                ->where('role_id', $roleId)
+                ->where('delegator_user_id', $delegateUserId)
+                ->where('delegate_user_id', $delegatorUserId)
+                ->exists();
+
+            if ($circular) {
+                throw ValidationException::withMessages([
+                    'delegate_user_id' => ['This user already has an active delegation of this role back to the selected holder.'],
+                ]);
+            }
+        }
+
+        if ($startDate > $endDate) {
+            throw ValidationException::withMessages([
+                'end_date' => ['End date cannot be before the start date.'],
+            ]);
+        }
+
+        $today = now()->toDateString();
+        if ($endDate < $today) {
+            throw ValidationException::withMessages([
+                'end_date' => ['End date cannot be in the past.'],
+            ]);
+        }
+
+        $status = $startDate > $today ? 'scheduled' : 'active';
+
+        return Delegation::create([
+            'delegator_user_id'  => $delegatorUserId,
+            'delegate_user_id'   => $delegateUserId,
+            'role_id'            => $roleId,
+            'start_date'         => $startDate,
+            'end_date'           => $endDate,
+            'status'             => $status,
+            'delegation_type'    => 'admin_proxy',
+            'created_by_user_id' => $admin->id,
+            'reason'             => $data['reason'] ?? null,
         ]);
     }
 

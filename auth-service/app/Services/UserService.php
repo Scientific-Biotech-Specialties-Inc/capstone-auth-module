@@ -29,6 +29,7 @@ class UserService
     protected DepartmentRepositoryInterface $departmentRepo;
     protected InternalAuditService $internalAuditService;
     protected EmailNotificationServiceInterface $emailNotificationService;
+    protected PasswordPolicyService $policyService;
 
     public function __construct(
         UserRepositoryInterface $userRepo,
@@ -37,7 +38,8 @@ class UserService
         RoleRepositoryInterface $roleRepo,
         DepartmentRepositoryInterface $departmentRepo,
         InternalAuditService $internalAuditService,
-        EmailNotificationServiceInterface $emailNotificationService
+        EmailNotificationServiceInterface $emailNotificationService,
+        PasswordPolicyService $policyService
     ) {
         $this->userRepo = $userRepo;
         $this->sessionRepo = $sessionRepo;
@@ -46,6 +48,7 @@ class UserService
         $this->departmentRepo = $departmentRepo;
         $this->internalAuditService = $internalAuditService;
         $this->emailNotificationService = $emailNotificationService;
+        $this->policyService = $policyService;
     }
 
     public function paginateUsers(array $filters, int $perPage, ?User $actor): LengthAwarePaginator
@@ -132,7 +135,9 @@ class UserService
             }
         }
 
-        $tempPassword = $this->generateSecurePassword();
+        $policy = $this->policyService->getPolicy();
+        $tempPassword = $this->generateSecurePassword(max(12, $policy->min_length));
+        $tempPasswordHash = Hash::make($tempPassword);
 
         try {
             DB::beginTransaction();
@@ -151,7 +156,8 @@ class UserService
                 'branch_id' => $validated['branch_id'] ?? null,
             ]);
 
-            $this->userRepo->createCredentials($user->id, Hash::make($tempPassword), true);
+            $this->userRepo->createCredentials($user->id, $tempPasswordHash, true);
+            $this->policyService->recordPasswordHistory($user->id, $tempPasswordHash);
 
             $this->auditLogRepo->log(
                 $actor ? $actor->id : null,
@@ -190,6 +196,7 @@ class UserService
                         'email' => $user->email,
                         'first_name' => $validated['first_name'],
                         'temporary_password' => $tempPassword,
+                        'expiry_hours' => $policy->temp_password_expiry_hours,
                         'login_url' => rtrim((string) config('app.frontend_url', 'http://localhost:5173'), '/') . '/login',
                         'app_name' => config('app.name'),
                     ],
@@ -273,9 +280,11 @@ class UserService
         }
     }
 
-    private function generateSecurePassword(): string
+    private function generateSecurePassword(int $minLength = 12): string
     {
-        return Str::random(8) . 'A1!'; // Meets policy: min 8 chars, 1 uppercase, 1 number, 1 special char
+        $randomCount = max(8, $minLength - 4);
+
+        return Str::random($randomCount) . 'Aa1!';
     }
 
     public function updateProfile(User $user, array $validatedData, string $ip, string $userAgent): array

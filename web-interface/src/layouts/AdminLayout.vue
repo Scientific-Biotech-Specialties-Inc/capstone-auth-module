@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { 
   Users, 
@@ -13,11 +13,15 @@ import {
   Home, 
   ChevronDown, 
   History,
-  MapPin
+  MapPin,
+  X,
+  ArrowRight
 } from 'lucide-vue-next'
 import sidebarLogo from '@/assets/logo.png'
 import { useAuth } from '@/composables/useAuth'
+import { useNotifications, formatRelativeTime, type NotificationAlert } from '@/composables/useNotifications'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
+import IncidentDetailsModal from '@/components/notifications/IncidentDetailsModal.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -71,14 +75,76 @@ const userInitials = computed(() => {
 
 // ── Sidebar State ─────────────────────────────────────────────────────────────
 const isSidebarCollapsed = ref(false)
+const isMobileDrawerOpen = ref(false)
+
+const closeMobileDrawer = () => {
+  isMobileDrawerOpen.value = false
+}
+
 const toggleSidebar = () => {
-  isSidebarCollapsed.value = !isSidebarCollapsed.value
+  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    isMobileDrawerOpen.value = !isMobileDrawerOpen.value
+  } else {
+    isSidebarCollapsed.value = !isSidebarCollapsed.value
+  }
+}
+
+watch(
+  () => route.path,
+  () => {
+    isMobileDrawerOpen.value = false
+  },
+)
+
+// ── Notifications Dropdown ────────────────────────────────────────────────────
+const {
+  notifications,
+  unreadNotifications,
+  unreadCount,
+  isLoading: isNotifsLoading,
+  fetchNotifications,
+  markAsRead,
+  markAllAsRead,
+} = useNotifications()
+
+const isNotifMenuOpen = ref(false)
+const notifTab = ref<'all' | 'unread'>('all')
+const selectedAlert = ref<NotificationAlert | null>(null)
+
+const displayedNotifications = computed(() =>
+  notifTab.value === 'unread' ? unreadNotifications.value : notifications.value,
+)
+
+const toggleNotifMenu = () => {
+  isNotifMenuOpen.value = !isNotifMenuOpen.value
+  if (isNotifMenuOpen.value) {
+    closeUserMenu()
+    fetchNotifications()
+  }
+}
+
+const closeNotifMenu = () => {
+  isNotifMenuOpen.value = false
+}
+
+const openNotificationItem = (alert: NotificationAlert) => {
+  markAsRead(alert.id)
+  closeNotifMenu()
+  selectedAlert.value = alert
+}
+
+const goToAllNotifications = () => {
+  closeNotifMenu()
+  router.push('/admin/notifications')
 }
 
 // ── User Dropdown Menu ────────────────────────────────────────────────────────
 const isUserMenuOpen = ref(false)
 const toggleUserMenu = () => {
   isUserMenuOpen.value = !isUserMenuOpen.value
+  if (isUserMenuOpen.value) {
+    closeNotifMenu()
+  }
 }
 const closeUserMenu = () => {
   isUserMenuOpen.value = false
@@ -122,6 +188,9 @@ const handleClickOutside = (e: MouseEvent) => {
   if (!target.closest('.user-menu-container')) {
     closeUserMenu()
   }
+  if (!target.closest('.notifications-menu-container')) {
+    closeNotifMenu()
+  }
 }
 
 onMounted(async () => {
@@ -138,6 +207,8 @@ onMounted(async () => {
   } catch (err) {
     // handled internally
   }
+
+  fetchNotifications()
 })
 
 onUnmounted(() => {
@@ -149,24 +220,45 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-[#F8F9FA] text-[#1E293B] font-sans antialiased flex">
+  <div class="min-h-screen bg-[#F8F9FA] text-[#1E293B] font-sans antialiased flex overflow-x-hidden">
+    <!-- Mobile Sidebar Backdrop -->
+    <div
+      v-if="isMobileDrawerOpen"
+      @click="closeMobileDrawer"
+      class="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px] z-30 md:hidden"
+      aria-hidden="true"
+    ></div>
+
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
     <!-- 1. SIDEBAR COMPONENT (Solid Brand Primary #252578, ONE UI Spec)        -->
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
     <aside 
-      class="fixed top-0 left-0 h-screen bg-[#252578] text-white transition-all duration-300 ease-in-out z-30 flex flex-col justify-between select-none shadow-[4px_0_24px_rgba(37,37,120,0.18)]"
-      :class="isSidebarCollapsed ? 'w-[88px]' : 'w-64'"
+      class="fixed top-0 left-0 h-screen bg-[#252578] text-white transition-all duration-300 ease-in-out z-40 flex flex-col justify-between select-none shadow-[4px_0_24px_rgba(37,37,120,0.18)]"
+      :class="[
+        isMobileDrawerOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0',
+        isSidebarCollapsed ? 'w-64 md:w-[88px]' : 'w-64'
+      ]"
     >
       <!-- Top Brand Lockup & Navigation -->
       <div class="flex flex-col flex-1 overflow-y-auto overflow-x-hidden scrollbar-none">
         <!-- Subsystem Brand Lockup (72px aligned with top header) -->
-        <div class="h-18 px-6 border-b border-white/10 flex items-center gap-3.5 flex-shrink-0">
-          <router-link to="/home" class="flex items-center gap-2.5 group w-full" :title="isSidebarCollapsed ? 'SBSI Home' : ''">
-            <div class="h-8 w-8 rounded-lg bg-white flex items-center justify-center flex-shrink-0 group-hover:bg-slate-100 transition-all p-1 shadow-sm">
-              <img :src="sidebarLogo" alt="SBSI" class="h-5 w-auto object-contain" />
-            </div>
+        <div
+          class="h-18 border-b border-white/10 flex items-center justify-between gap-3 flex-shrink-0"
+          :class="isSidebarCollapsed ? 'px-6 md:px-3 md:justify-center' : 'px-6'"
+        >
+          <router-link
+            to="/home"
+            class="flex items-center gap-3 group min-w-0"
+            :class="{ 'md:justify-center': isSidebarCollapsed }"
+            :title="isSidebarCollapsed ? 'SBSI Home' : ''"
+          >
+            <img
+              :src="sidebarLogo"
+              alt="SBSI"
+              class="h-9 w-auto max-w-full object-contain flex-shrink-0 transition-transform duration-200 group-hover:scale-105"
+            />
             
-            <div v-show="!isSidebarCollapsed" class="flex flex-col overflow-hidden transition-all duration-200">
+            <div class="flex flex-col overflow-hidden transition-all duration-200" :class="{ 'md:hidden': isSidebarCollapsed }">
               <span class="font-bold text-[13px] tracking-wide text-white leading-tight uppercase font-sans">
                 USER & ACCESS
               </span>
@@ -175,6 +267,15 @@ onUnmounted(() => {
               </span>
             </div>
           </router-link>
+
+          <button
+            type="button"
+            @click="closeMobileDrawer"
+            class="md:hidden p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            aria-label="Close sidebar"
+          >
+            <X :size="18" />
+          </button>
         </div>
 
         <!-- Navigation Links Stack -->
@@ -182,8 +283,8 @@ onUnmounted(() => {
           <!-- CATEGORY 1: MAIN -->
           <div class="flex flex-col gap-1.5">
             <span 
-              v-show="!isSidebarCollapsed" 
               class="px-3 text-[10.5px] font-bold text-white/50 uppercase tracking-[0.12em] mb-1 font-sans"
+              :class="{ 'md:hidden': isSidebarCollapsed }"
             >
               MAIN
             </span>
@@ -194,15 +295,15 @@ onUnmounted(() => {
               :title="isSidebarCollapsed ? 'Dashboard' : ''"
             >
               <LayoutDashboard :size="20" class="flex-shrink-0" />
-              <span v-show="!isSidebarCollapsed" class="sidebar-nav-label">Dashboard</span>
+              <span class="sidebar-nav-label" :class="{ 'md:hidden': isSidebarCollapsed }">Dashboard</span>
             </router-link>
           </div>
 
           <!-- CATEGORY 2: ACCESS CONTROL -->
           <div class="flex flex-col gap-1.5">
             <span 
-              v-show="!isSidebarCollapsed" 
               class="px-3 text-[10.5px] font-bold text-white/50 uppercase tracking-[0.12em] mb-1 font-sans"
+              :class="{ 'md:hidden': isSidebarCollapsed }"
             >
               ACCESS CONTROL
             </span>
@@ -213,7 +314,7 @@ onUnmounted(() => {
               :title="isSidebarCollapsed ? 'User Management' : ''"
             >
               <Users :size="20" class="flex-shrink-0" />
-              <span v-show="!isSidebarCollapsed" class="sidebar-nav-label">User Management</span>
+              <span class="sidebar-nav-label" :class="{ 'md:hidden': isSidebarCollapsed }">User Management</span>
             </router-link>
 
             <router-link 
@@ -223,7 +324,7 @@ onUnmounted(() => {
               :title="isSidebarCollapsed ? 'Role Management' : ''"
             >
               <Shield :size="20" class="flex-shrink-0" />
-              <span v-show="!isSidebarCollapsed" class="sidebar-nav-label">Role Management</span>
+              <span class="sidebar-nav-label" :class="{ 'md:hidden': isSidebarCollapsed }">Role Management</span>
             </router-link>
 
             <router-link 
@@ -233,15 +334,15 @@ onUnmounted(() => {
               :title="isSidebarCollapsed ? 'Permissions' : ''"
             >
               <Key :size="20" class="flex-shrink-0" />
-              <span v-show="!isSidebarCollapsed" class="sidebar-nav-label">Permissions</span>
+              <span class="sidebar-nav-label" :class="{ 'md:hidden': isSidebarCollapsed }">Permissions</span>
             </router-link>
           </div>
 
           <!-- CATEGORY 3: ORGANIZATION -->
           <div class="flex flex-col gap-1.5">
             <span 
-              v-show="!isSidebarCollapsed" 
               class="px-3 text-[10.5px] font-bold text-white/50 uppercase tracking-[0.12em] mb-1 font-sans"
+              :class="{ 'md:hidden': isSidebarCollapsed }"
             >
               ORGANIZATION
             </span>
@@ -252,7 +353,7 @@ onUnmounted(() => {
               :title="isSidebarCollapsed ? 'Departments' : ''"
             >
               <Building2 :size="20" class="flex-shrink-0" />
-              <span v-show="!isSidebarCollapsed" class="sidebar-nav-label">Departments</span>
+              <span class="sidebar-nav-label" :class="{ 'md:hidden': isSidebarCollapsed }">Departments</span>
             </router-link>
 
             <router-link 
@@ -262,15 +363,15 @@ onUnmounted(() => {
               :title="isSidebarCollapsed ? 'Branches' : ''"
             >
               <MapPin :size="20" class="flex-shrink-0" />
-              <span v-show="!isSidebarCollapsed" class="sidebar-nav-label">Branch Management</span>
+              <span class="sidebar-nav-label" :class="{ 'md:hidden': isSidebarCollapsed }">Branch Management</span>
             </router-link>
           </div>
 
           <!-- CATEGORY 4: SECURITY & AUDIT -->
           <div class="flex flex-col gap-1.5">
             <span 
-              v-show="!isSidebarCollapsed" 
               class="px-3 text-[10.5px] font-bold text-white/50 uppercase tracking-[0.12em] mb-1 font-sans"
+              :class="{ 'md:hidden': isSidebarCollapsed }"
             >
               SECURITY & AUDIT
             </span>
@@ -281,7 +382,7 @@ onUnmounted(() => {
               :title="isSidebarCollapsed ? 'Audit Trail' : ''"
             >
               <History :size="20" class="flex-shrink-0" />
-              <span v-show="!isSidebarCollapsed" class="sidebar-nav-label">Audit Trail</span>
+              <span class="sidebar-nav-label" :class="{ 'md:hidden': isSidebarCollapsed }">Audit Trail</span>
             </router-link>
           </div>
         </nav>
@@ -295,7 +396,7 @@ onUnmounted(() => {
           :title="isSidebarCollapsed ? 'Back to Hub' : ''"
         >
           <Home :size="20" class="flex-shrink-0" />
-          <span v-show="!isSidebarCollapsed" class="sidebar-nav-label">Back to Operations Hub</span>
+          <span class="sidebar-nav-label" :class="{ 'md:hidden': isSidebarCollapsed }">Back to Operations Hub</span>
         </router-link>
 
         <button 
@@ -304,7 +405,7 @@ onUnmounted(() => {
           :title="isSidebarCollapsed ? 'Logout' : ''"
         >
           <LogOut :size="20" class="flex-shrink-0" />
-          <span v-show="!isSidebarCollapsed" class="sidebar-nav-label">Logout</span>
+          <span class="sidebar-nav-label" :class="{ 'md:hidden': isSidebarCollapsed }">Logout</span>
         </button>
       </div>
     </aside>
@@ -313,11 +414,11 @@ onUnmounted(() => {
     <!-- 2. MAIN LAYOUT WRAPPER (Top Header + Dynamic Viewport)                -->
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
     <div 
-      class="flex-1 flex flex-col min-h-screen transition-all duration-300 ease-in-out"
-      :class="isSidebarCollapsed ? 'pl-[88px]' : 'pl-64'"
+      class="flex-1 flex flex-col min-h-screen min-w-0 transition-all duration-300 ease-in-out"
+      :class="isSidebarCollapsed ? 'pl-0 md:pl-[88px]' : 'pl-0 md:pl-64'"
     >
       <!-- Top Header Component (Pure White, 72px / h-18, Shadow-sm, ONE UI Spec) -->
-      <header class="sticky top-0 z-20 h-18 min-h-[72px] bg-white border-b border-slate-200/80 shadow-sm px-6 flex items-center justify-between">
+      <header class="sticky top-0 z-20 h-18 min-h-[72px] bg-white border-b border-slate-200/80 shadow-sm px-4 sm:px-6 flex items-center justify-between">
         <!-- Left Section: Toggle -->
         <div class="flex items-center gap-4">
           <button 
@@ -331,14 +432,134 @@ onUnmounted(() => {
 
         <!-- Right Section: Notifications & User Profile Card -->
         <div class="flex items-center gap-4">
-          <!-- Notification Bell -->
-          <button 
-            class="relative p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
-            title="Notifications"
-          >
-            <Bell :size="20" />
-            <span class="absolute top-1.5 right-1.5 w-2 h-2 bg-[#2E85D8] rounded-full ring-2 ring-white"></span>
-          </button>
+          <!-- Notification Bell & Dropdown -->
+          <div class="relative notifications-menu-container">
+            <button
+              type="button"
+              @click="toggleNotifMenu"
+              class="relative p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+              title="Notifications"
+              aria-label="Open notifications"
+              :aria-expanded="isNotifMenuOpen"
+            >
+              <Bell :size="20" />
+              <span
+                v-if="unreadCount > 0"
+                class="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#2E85D8] text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white"
+              >
+                {{ unreadCount > 99 ? '99+' : unreadCount }}
+              </span>
+            </button>
+
+            <!-- Notifications Dropdown Panel -->
+            <div
+              v-if="isNotifMenuOpen"
+              class="fixed sm:absolute left-4 right-4 sm:left-auto sm:right-0 top-[76px] sm:top-full sm:mt-2 sm:w-96 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 overflow-hidden"
+            >
+              <!-- Header -->
+              <div class="px-4 pt-4 pb-3 border-b border-slate-100">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-bold text-[#1E293B]">Notifications</span>
+                    <span class="px-2 py-0.5 rounded-full bg-[#2E85D8] text-white text-[11px] font-bold">
+                      {{ unreadCount }}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    @click="markAllAsRead"
+                    :disabled="unreadCount === 0"
+                    class="text-xs font-semibold text-[#2E85D8] hover:underline disabled:text-slate-400 disabled:no-underline cursor-pointer"
+                  >
+                    Mark all read
+                  </button>
+                </div>
+
+                <!-- Tabs -->
+                <div class="mt-3 inline-flex items-center rounded-xl bg-slate-100 p-1 gap-1">
+                  <button
+                    type="button"
+                    @click="notifTab = 'all'"
+                    class="px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                    :class="notifTab === 'all' ? 'bg-white text-[#252578] shadow-sm' : 'text-[#8D8B8F] hover:text-[#1E293B]'"
+                  >
+                    All ({{ notifications.length }})
+                  </button>
+                  <button
+                    type="button"
+                    @click="notifTab = 'unread'"
+                    class="px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                    :class="notifTab === 'unread' ? 'bg-white text-[#252578] shadow-sm' : 'text-[#8D8B8F] hover:text-[#1E293B]'"
+                  >
+                    Unread ({{ unreadCount }})
+                  </button>
+                </div>
+              </div>
+
+              <!-- List -->
+              <div class="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                <div v-if="isNotifsLoading" class="p-4 space-y-3">
+                  <div v-for="n in 3" :key="n" class="flex items-start gap-3 animate-pulse">
+                    <div class="w-9 h-9 rounded-full bg-slate-200 shrink-0"></div>
+                    <div class="flex-1 space-y-1.5">
+                      <div class="h-3 w-3/4 bg-slate-200 rounded"></div>
+                      <div class="h-2.5 w-full bg-slate-200 rounded"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  v-else-if="displayedNotifications.length === 0"
+                  class="px-4 py-8 text-center text-xs text-[#8D8B8F]"
+                >
+                  No notifications to display.
+                </div>
+
+                <button
+                  v-else
+                  v-for="alert in displayedNotifications.slice(0, 10)"
+                  :key="alert.id"
+                  type="button"
+                  @click="openNotificationItem(alert)"
+                  class="w-full px-4 py-3 text-left flex items-start gap-3 hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  <div class="w-9 h-9 rounded-full bg-[#EFF6FF] text-[#2E85D8] flex items-center justify-center shrink-0 mt-0.5">
+                    <Bell :size="16" />
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-xs font-bold text-[#1E293B] truncate">
+                        {{ alert.title }}
+                      </span>
+                      <span class="text-[11px] text-[#8D8B8F] whitespace-nowrap shrink-0">
+                        {{ formatRelativeTime(alert.performedAt) }}
+                      </span>
+                    </div>
+                    <p class="text-[11px] text-[#8D8B8F] mt-0.5 line-clamp-2 leading-relaxed">
+                      {{ alert.description }}
+                    </p>
+                  </div>
+                  <span
+                    v-if="!alert.read"
+                    class="w-2 h-2 rounded-full bg-[#2E85D8] shrink-0 mt-2"
+                    title="Unread"
+                  ></span>
+                </button>
+              </div>
+
+              <!-- Footer -->
+              <div class="px-4 py-3 border-t border-slate-100 bg-slate-50/70 text-center">
+                <button
+                  type="button"
+                  @click="goToAllNotifications"
+                  class="inline-flex items-center gap-1 text-xs font-semibold text-[#1E293B] hover:text-[#252578] cursor-pointer"
+                >
+                  <span>View all notifications</span>
+                  <ArrowRight :size="13" />
+                </button>
+              </div>
+            </div>
+          </div>
 
           <div class="h-6 w-px bg-slate-200"></div>
 
@@ -399,7 +620,7 @@ onUnmounted(() => {
       </header>
 
       <!-- Dynamic Page Canvas -->
-      <main class="flex-1 p-8 max-w-7xl w-full mx-auto">
+      <main class="flex-1 p-4 sm:p-6 md:p-8 max-w-7xl w-full mx-auto min-w-0">
         <router-view v-slot="{ Component }">
           <transition 
             name="fade" 
@@ -429,6 +650,9 @@ onUnmounted(() => {
       @close="showLogoutConfirmModal = false"
       @confirm="confirmLogout"
     />
+
+    <!-- Incident Details Modal -->
+    <IncidentDetailsModal :alert="selectedAlert" @close="selectedAlert = null" />
   </div>
 </template>
 

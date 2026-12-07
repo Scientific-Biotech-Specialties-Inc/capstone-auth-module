@@ -1,39 +1,79 @@
 <template>
-  <div class="bg-mesh-gradient text-on-surface min-h-screen flex flex-col font-sans">
+  <div class="bg-mesh-gradient text-on-surface min-h-screen flex flex-col font-sans overflow-x-hidden">
     
     <!-- TopNavBar Component -->
-    <nav class="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-outline-variant/30 h-20 w-full">
-      <div class="max-w-[1440px] mx-auto h-full flex justify-between items-center px-container-padding">
+    <nav class="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-outline-variant/30 h-18 w-full">
+      <div class="max-w-[1440px] mx-auto h-full flex justify-between items-center gap-3 sm:gap-4 px-4 sm:px-6">
         
-        <div class="flex items-center space-x-12">
-          <div class="flex items-center space-x-3">
-            <img src="/images/sbsi-logo-blue.webp" alt="Scientific Biotech Specialties, Inc." class="h-6 object-contain" />
-            <div class="h-6 w-px bg-slate-200 hidden sm:block"></div>
-            <span class="text-xl font-bold text-primary tracking-tight">SBSI Unified Operations Center</span>
+        <div class="flex items-center min-w-0">
+          <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+            <img src="/images/sbsi-logo-blue.webp" alt="Scientific Biotech Specialties, Inc." class="h-5 sm:h-6 w-auto object-contain shrink-0" />
+            <div class="h-5 sm:h-6 w-px bg-slate-200 shrink-0"></div>
+            <span class="text-xs sm:text-base md:text-lg lg:text-xl font-bold text-primary tracking-tight truncate">
+              SBSI Unified Operations Center
+            </span>
           </div>
         </div>
 
-        <div class="flex items-center space-x-6">
-          <div class="flex items-center space-x-4">
-            
-            <div class="flex items-center space-x-3 group cursor-pointer">
+        <div class="flex items-center shrink-0">
+          <!-- Desktop / Tablet: inline user details + Logout -->
+          <div class="hidden sm:flex items-center gap-4">
+            <div class="flex items-center gap-3">
               <div class="text-right">
-                <p class="text-sm font-bold text-white-500 leading-none">{{ userName }}</p>
-                <p class="text-[11px] text-on-surface-variant uppercase tracking-wider font-medium mt-1">{{ userRole }}</p>
+                <p class="text-sm font-bold text-slate-800 leading-none">{{ userName }}</p>
+                <p class="text-[11px] text-[#8D8B8F] uppercase tracking-wider font-medium mt-1">{{ userRole }}</p>
               </div>
-              <div class="w-10 h-10 rounded-full bg-primary flex items-center justify-center border-2 border-primary-dark group-hover:border-secondary transition-all text-white font-bold">
+              <div class="w-10 h-10 rounded-full bg-primary flex items-center justify-center border-2 border-[#A7A7C8] text-white font-bold shrink-0">
                 {{ userInitials }}
               </div>
             </div>
 
             <button 
               @click="handleLogout"
-              class="flex items-center space-x-2 text-on-surface-variant hover:text-red-500 transition-colors px-3 py-2 rounded-lg hover:bg-red-50 group"
+              class="flex items-center gap-2 text-on-surface-variant hover:text-red-500 transition-colors px-3 py-2 rounded-lg hover:bg-red-50 group"
             >
               <LogOut :size="20" />
               <span class="text-sm font-medium">Logout</span>
             </button>
-            
+          </div>
+
+          <!-- Mobile: compact avatar dropdown containing user details & Logout -->
+          <div class="sm:hidden">
+            <DropdownMenuRoot>
+              <DropdownMenuTrigger as-child>
+                <button
+                  type="button"
+                  aria-label="Open user menu"
+                  class="flex items-center gap-1.5 rounded-full focus:outline-none focus:ring-2 focus:ring-[#2E85D8]"
+                >
+                  <div class="w-10 h-10 rounded-full bg-primary flex items-center justify-center border-2 border-[#A7A7C8] text-white text-sm font-bold">
+                    {{ userInitials }}
+                  </div>
+                  <ChevronDown :size="16" class="text-slate-600" />
+                </button>
+              </DropdownMenuTrigger>
+
+              <DropdownMenuPortal>
+                <DropdownMenuContent
+                  align="end"
+                  :side-offset="8"
+                  class="z-50 min-w-[208px] rounded-xl bg-white p-2 shadow-lg border border-slate-200"
+                >
+                  <div class="px-3 py-2">
+                    <p class="text-sm font-bold text-slate-800 leading-tight">{{ userName }}</p>
+                    <p class="text-[11px] text-[#8D8B8F] uppercase tracking-wider font-medium mt-1">{{ userRole }}</p>
+                  </div>
+                  <DropdownMenuSeparator class="my-1 h-px bg-slate-200" />
+                  <DropdownMenuItem
+                    @select="handleLogout"
+                    class="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-red-600 cursor-pointer outline-none hover:bg-red-50 focus:bg-red-50"
+                  >
+                    <LogOut :size="16" />
+                    <span>Logout</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenuPortal>
+            </DropdownMenuRoot>
           </div>
         </div>
         
@@ -44,13 +84,13 @@
     <main class="flex-1 flex flex-col bg-gradient-to-b from-white to-[#f4f7fc]">
     
       <!-- System Hub Grid -->
-      <section class="px-container-padding py-8 max-w-[1440px] mx-auto w-full">
+      <section class="px-4 sm:px-6 py-6 sm:py-8 max-w-[1440px] mx-auto w-full">
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
           
           <div 
             v-for="sys in subsystems" 
             :key="sys.title"
-            class="glass-card group p-6 rounded-2xl flex flex-col h-full relative overflow-hidden bg-gradient-to-br from-white to-[#fafcff] shadow-md hover:shadow-xl hover:shadow-primary/10 transition-all duration-500"
+            class="glass-card group p-6 rounded-2xl flex flex-col h-full min-w-0 relative overflow-hidden bg-gradient-to-br from-white to-[#fafcff] shadow-md hover:shadow-xl hover:shadow-primary/10 transition-all duration-500"
           >
             <div :class="['absolute top-0 right-0 w-24 h-24 rounded-bl-[80px] -z-10 transition-colors', sys.bgBase, sys.bgHover]"></div>
             
@@ -104,7 +144,15 @@ import { useRouter } from 'vue-router'
 import { useAuth } from '@/composables/useAuth'
 import { canAccessAdmin } from '@/utils/role'
 import { toast } from '@/composables/useToast'
-import { FileText, Banknote, Ticket, BarChart3, ShieldCheck, LogOut, ArrowRight } from 'lucide-vue-next'
+import { FileText, Banknote, Ticket, BarChart3, ShieldCheck, LogOut, ArrowRight, ChevronDown } from 'lucide-vue-next'
+import {
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
+  DropdownMenuPortal,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from 'radix-vue'
 
 const router = useRouter()
 const { logout, fetchCurrentUser } = useAuth()

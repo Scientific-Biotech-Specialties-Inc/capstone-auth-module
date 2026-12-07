@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive, onMounted } from 'vue'
 import { useUsers } from '@/composables/useUsers'
-import { Loader2, UserPlus, AlertCircle, ArrowLeft } from 'lucide-vue-next'
+import { Loader2, AlertCircle, ArrowLeft } from 'lucide-vue-next'
 
 const {
   roles,
@@ -37,22 +37,17 @@ const handleSubmit = async () => {
 <template>
   <div class="space-y-8 animate-in fade-in duration-500">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-      <div class="flex items-center gap-4">
-        <router-link 
-          to="/admin/users"
-          class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-sm transition-all"
-        >
-          <ArrowLeft :size="16" />
-          <span>Back to Users</span>
-        </router-link>
-        <div>
-          <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Create New User</h1>
-          <p class="text-slate-500 mt-0.5 text-xs">Onboard a new employee by creating their account.</p>
-        </div>
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Create New User</h1>
+        <p class="text-slate-500 mt-0.5 text-xs">Onboard a new employee by creating their account.</p>
       </div>
-      <div class="w-11 h-11 bg-[#252578] rounded-xl flex items-center justify-center text-white shadow-md">
-        <UserPlus :size="20" />
-      </div>
+      <router-link 
+        to="/admin/users"
+        class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-sm transition-all self-start sm:self-auto"
+      >
+        <ArrowLeft :size="16" />
+        <span>Back to Users</span>
+      </router-link>
     </div>
 
     <div v-if="isLoadingData" class="flex items-center justify-center h-64 bg-white rounded-3xl border border-slate-200">

@@ -168,6 +168,24 @@ router.beforeEach(async (to, _from, next) => {
   }
   const isAuthenticated = isAuthenticatedClientSide();
 
+  if (
+    isAuthenticated &&
+    user &&
+    (user as Record<string, unknown>).is_active === false &&
+    (user as Record<string, unknown>).is_password_changed !== false
+  ) {
+    clearClientAuthState();
+    if (to.name === "login") {
+      next();
+    } else {
+      next({
+        name: "login",
+        query: { error: "Your account has been deactivated. Please contact your administrator." },
+      });
+    }
+    return;
+  }
+
   const requiresAuth = to.matched.some((record) => record.meta.requiresAuth);
   const requiresAdmin = to.matched.some((record) => record.meta.requiresAdmin);
   const requiresSuperAdmin = to.matched.some((record) => record.meta.requiresSuperAdmin);

@@ -35,6 +35,12 @@ export function useAuth() {
           ? candidate
           : null
 
+      if (user && (user as Record<string, unknown>).is_active === false && (user as Record<string, unknown>).is_password_changed !== false) {
+        clearClientAuthState()
+        loginGeneralError.value = 'Your account has been deactivated. Please contact your administrator.'
+        return { success: false, user: null }
+      }
+
       if (user) {
         localStorage.setItem('user', JSON.stringify(user))
       } else {
@@ -54,6 +60,7 @@ export function useAuth() {
 
       return { success: true, user }
     } catch (error: any) {
+      clearClientAuthState()
       if (error.response) {
         if (error.response.status === 422) {
           loginErrors.value = error.response.data.errors || {}
@@ -129,11 +136,16 @@ export function useAuth() {
 
       return { success: true, user }
     } catch (error: any) {
+      const code = error.response?.data?.code
+
       if (error.response?.status === 403) {
-        const code = error.response?.data?.code
         if (code === 'PASSWORD_CHANGE_REQUIRED') {
           // Authenticated but must change password first — do NOT clear state.
           return { success: false, user: null, passwordChangeRequired: true }
+        }
+        if (code === 'ACCOUNT_INACTIVE') {
+          clearClientAuthState()
+          return { success: false, user: null, sessionExpired: true }
         }
       }
 

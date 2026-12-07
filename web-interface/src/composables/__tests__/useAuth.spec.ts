@@ -87,4 +87,45 @@ describe('useAuth', () => {
     expect(res.windowExpired).toBe(true)
     expect(localStorage.getItem('user')).toBeNull()
   })
+
+  it('rejects 403 ACCOUNT_INACTIVE at login, clears auth state, and sets deactivation message', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 99, is_active: true }))
+    vi.mocked(authService.login).mockRejectedValue({
+      response: {
+        status: 403,
+        data: {
+          code: 'ACCOUNT_INACTIVE',
+          message: 'Your account has been deactivated. Please contact your administrator.',
+        },
+      },
+    })
+
+    const { login, loginGeneralError } = useAuth()
+    const result = await login({ email: 'arnelsy2004@gmail.com', password: 'Password123!' })
+
+    expect(result).toEqual({ success: false, user: null })
+    expect(loginGeneralError.value).toBe(
+      'Your account has been deactivated. Please contact your administrator.',
+    )
+    expect(localStorage.getItem('user')).toBeNull()
+  })
+
+  it('treats 403 ACCOUNT_INACTIVE from fetchCurrentUser as sessionExpired after clearing client state', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 99, is_active: true }))
+    vi.mocked(authService.fetchMe).mockRejectedValue({
+      response: {
+        status: 403,
+        data: {
+          code: 'ACCOUNT_INACTIVE',
+          message: 'Your account has been deactivated. Please contact your administrator.',
+        },
+      },
+    })
+
+    const { fetchCurrentUser } = useAuth()
+    const result = await fetchCurrentUser()
+
+    expect(result).toEqual({ success: false, user: null, sessionExpired: true })
+    expect(localStorage.getItem('user')).toBeNull()
+  })
 })

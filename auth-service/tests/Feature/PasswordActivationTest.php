@@ -2,14 +2,18 @@
 
 namespace Tests\Feature;
 
-use App\Models\Role;
 use App\Models\Department;
+use App\Models\Role;
 use App\Models\User;
 use App\Models\UserCredential;
 use App\Models\UserProfile;
+use Database\Seeders\DepartmentSeeder;
+use Database\Seeders\RolePermissionSeeder;
+use Database\Seeders\UserSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -24,13 +28,16 @@ class PasswordActivationTest extends TestCase
 {
     use RefreshDatabase;
 
+    /** @var array<int, string> */
+    private array $sessionIds = [];
+
     protected function setUp(): void
     {
         parent::setUp();
-        $this->seed(\Database\Seeders\RolePermissionSeeder::class);
-        $this->seed(\Database\Seeders\DepartmentSeeder::class);
-        $this->seed(\Database\Seeders\UserSeeder::class);
-        \Illuminate\Support\Facades\Mail::fake();
+        $this->seed(RolePermissionSeeder::class);
+        $this->seed(DepartmentSeeder::class);
+        $this->seed(UserSeeder::class);
+        Mail::fake();
     }
 
     private function makeInactiveUser(): User
@@ -61,7 +68,7 @@ class PasswordActivationTest extends TestCase
             'is_active' => true,
             'created_at' => now(),
         ]);
-        $user->sessionId = $sessionId;
+        $this->sessionIds[$user->id] = $sessionId;
 
         return $user;
     }
@@ -80,14 +87,13 @@ class PasswordActivationTest extends TestCase
         $key = $this->getJson('/api/encryption-key')->assertOk()->json();
 
         return $this->actingAs($user, 'api')
-            ->withHeaders([
-                'X-Session-ID' => $user->sessionId,
-                'X-Key-Id' => $key['key_id'],
-            ])
             ->postJson('/api/me/password', [
                 'current_password' => $this->rsaSeal($current, $key['public_key']),
                 'new_password' => $this->rsaSeal($next, $key['public_key']),
                 'new_password_confirmation' => $this->rsaSeal($next, $key['public_key']),
+            ], [
+                'X-Session-ID' => $this->sessionIds[$user->id],
+                'X-Key-Id' => $key['key_id'],
             ]);
     }
 
@@ -122,11 +128,10 @@ class PasswordActivationTest extends TestCase
         $token = $loginResponse->getCookie('access_token', false)->getValue();
         $sessionId = $loginResponse->getCookie('session_id', false)->getValue();
 
-        $this->withHeaders([
-            'Authorization' => 'Bearer ' . $token,
+        $this->getJson('/api/user', [
+            'Authorization' => 'Bearer '.$token,
             'X-Session-ID' => $sessionId,
-        ])->getJson('/api/user')
-            ->assertStatus(200)
+        ])->assertStatus(200)
             ->assertJsonPath('user.is_active', true);
     }
 
@@ -160,18 +165,18 @@ class PasswordActivationTest extends TestCase
     {
         $user = $this->makeInactiveUser();
         DB::table('user_sessions')
-            ->where('session_id', $user->sessionId)
+            ->where('session_id', $this->sessionIds[$user->id])
             ->update(['created_at' => now()->subMinutes(16)]);
 
         $key = $this->getJson('/api/encryption-key')->assertOk()->json();
 
-        $response = $this->withHeaders([
-            'X-Session-ID' => $user->sessionId,
-            'X-Key-Id' => $key['key_id'],
-        ])->postJson('/api/me/password', [
+        $response = $this->postJson('/api/me/password', [
             'current_password' => $this->rsaSeal('TempPass123!', $key['public_key']),
             'new_password' => $this->rsaSeal('NewSecurePass456@', $key['public_key']),
             'new_password_confirmation' => $this->rsaSeal('NewSecurePass456@', $key['public_key']),
+        ], [
+            'X-Session-ID' => $this->sessionIds[$user->id],
+            'X-Key-Id' => $key['key_id'],
         ]);
 
         $response->assertStatus(401)
@@ -181,12 +186,124 @@ class PasswordActivationTest extends TestCase
     public function test_admin_deactivated_user_is_blocked_at_login(): void
     {
         $user = $this->makeInactiveUser();
-        $user->update(['is_password_changed' => true, 'is_active' => false]);
+        $user->update(['is_password_changed' => true, 'is_active' => false, 'deactivated_at' => now()]);
+        $sessionsBefore = DB::table('user_sessions')->where('user_id', $user->id)->count();
+
+        $response = $this->postJson('/api/login', [
+            'email' => $user->email,
+            'password' => 'TempPass123!',
+        ]);
+
+        $response->assertStatus(403)
+            ->assertJson([
+                'code' => 'ACCOUNT_INACTIVE',
+                'message' => 'Your account has been deactivated. Please contact your administrator.',
+            ])
+            ->assertCookieMissing('access_token')
+            ->assertCookieMissing('refresh_token')
+            ->assertCookieMissing('session_id')
+            ->assertCookieMissing('is_authenticated');
+
+        $this->assertEquals(
+            $sessionsBefore,
+            DB::table('user_sessions')->where('user_id', $user->id)->count()
+        );
+
+        $this->assertDatabaseHas('audit_logs', [
+            'actor_id' => $user->id,
+            'action' => 'LOGIN_BLOCKED_INACTIVE',
+        ]);
+    }
+
+    public function test_pre_activation_user_deactivated_by_admin_is_blocked_at_login(): void
+    {
+        $admin = User::where('email', 'admin@example.com')->firstOrFail();
+        $user = $this->makeInactiveUser();
+        $user->update(['is_active' => true, 'is_password_changed' => false]);
+
+        $adminToken = $admin->createToken('auth_token')->accessToken;
+        $adminSessionId = (string) Str::uuid();
+        DB::table('user_sessions')->insert([
+            'user_id' => $admin->id,
+            'session_id' => $adminSessionId,
+            'is_active' => true,
+            'last_active_at' => now(),
+            'created_at' => now(),
+        ]);
+        DB::table('user_credentials')->updateOrInsert(
+            ['user_id' => $admin->id],
+            ['password_hash' => Hash::make('AdminPass123!', ['rounds' => 4]), 'must_change_password' => false, 'created_at' => now(), 'updated_at' => now()]
+        );
+
+        // Admin explicitly toggles user to inactive before user changed temporary password.
+        $this->patchJson("/api/admin/users/{$user->id}/status", [
+            'password' => 'AdminPass123!',
+        ], [
+            'Authorization' => 'Bearer '.$adminToken,
+            'X-Session-ID' => $adminSessionId,
+        ])->assertOk();
+
+        $user->refresh();
+        $this->assertFalse((bool) $user->is_active);
+        $this->assertNotNull($user->deactivated_at);
 
         $this->postJson('/api/login', [
             'email' => $user->email,
             'password' => 'TempPass123!',
         ])->assertStatus(403)
-            ->assertJson(['code' => 'ACCOUNT_INACTIVE']);
+            ->assertJson([
+                'code' => 'ACCOUNT_INACTIVE',
+                'message' => 'Your account has been deactivated. Please contact your administrator.',
+            ])
+            ->assertCookieMissing('access_token')
+            ->assertCookieMissing('session_id');
+    }
+
+    public function test_deactivated_user_cannot_refresh_or_access_me(): void
+    {
+        $user = $this->makeInactiveUser();
+        $user->update(['is_active' => true, 'is_password_changed' => true, 'deactivated_at' => null]);
+        DB::table('user_credentials')
+            ->where('user_id', $user->id)
+            ->update([
+                'password_hash' => Hash::make('ActivePass123!', ['rounds' => 4]),
+                'must_change_password' => false,
+            ]);
+
+        $loginResponse = $this->postJson('/api/login', [
+            'email' => $user->email,
+            'password' => 'ActivePass123!',
+        ])->assertOk();
+
+        $accessToken = $loginResponse->getCookie('access_token', false)->getValue();
+        $refreshToken = $loginResponse->getCookie('refresh_token', false)->getValue();
+        $sessionId = $loginResponse->getCookie('session_id', false)->getValue();
+
+        $user->update(['is_active' => false, 'deactivated_at' => now()]);
+        DB::table('user_sessions')->where('user_id', $user->id)->update(['is_active' => false]);
+
+        $this->getJson('/api/user', [
+            'Authorization' => 'Bearer '.$accessToken,
+            'X-Session-ID' => $sessionId,
+        ])->assertStatus(401)
+            ->assertJson([
+                'code' => 'ACCOUNT_INACTIVE',
+                'message' => 'Your account has been deactivated. Please contact your administrator.',
+            ]);
+
+        $refreshCountBefore = DB::table('refresh_tokens')->where('user_id', $user->id)->count();
+
+        $this->postJson('/api/refresh', [
+            'refresh_token' => $refreshToken,
+        ])->assertStatus(403)
+            ->assertJson([
+                'code' => 'ACCOUNT_INACTIVE',
+                'message' => 'Your account has been deactivated. Please contact your administrator.',
+            ]);
+
+        $this->assertEquals(
+            $refreshCountBefore,
+            DB::table('refresh_tokens')->where('user_id', $user->id)->count()
+        );
     }
 }

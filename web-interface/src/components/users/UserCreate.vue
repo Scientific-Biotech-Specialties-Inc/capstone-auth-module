@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive, onMounted } from 'vue'
 import { useUsers } from '@/composables/useUsers'
-import { Loader2, UserPlus, AlertCircle, ArrowLeft } from 'lucide-vue-next'
+import { Loader2, AlertCircle, ArrowLeft } from 'lucide-vue-next'
 import PageLoadNotice from '../common/PageLoadNotice.vue'
 
 const {

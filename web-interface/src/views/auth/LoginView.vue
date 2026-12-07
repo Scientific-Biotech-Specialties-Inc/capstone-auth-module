@@ -3,6 +3,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuth } from '@/composables/useAuth'
 import { useToast } from '@/composables/useToast'
+import { clearClientAuthState } from '@/utils/authState'
 import { isAllowedRedirectUrl } from '@/utils/redirectValidation'
 import { Eye, EyeOff, Loader2, ArrowLeft, Mail, Lock } from 'lucide-vue-next'
 import ForgotPasswordModal from '@/views/auth/ForgotPassword.vue'
@@ -19,11 +20,13 @@ const {
 } = useAuth()
 
 onMounted(() => {
-  if (route.query.error) {
+  const rawError = Array.isArray(route.query.error) ? route.query.error[0] : route.query.error
+  if (typeof rawError === 'string' && rawError.trim()) {
+    generalError.value = rawError
     addToast({
-      message: route.query.error as string,
+      message: rawError,
       type: 'error',
-      duration: 5000,
+      duration: 6000,
     })
 
     // Clean up the URL so it doesn't persist on refresh
@@ -32,11 +35,12 @@ onMounted(() => {
     router.replace({ query })
   }
 
-  if (route.query.message) {
+  const rawMessage = Array.isArray(route.query.message) ? route.query.message[0] : route.query.message
+  if (typeof rawMessage === 'string' && rawMessage.trim()) {
     addToast({
-      message: route.query.message as string,
+      message: rawMessage,
       type: 'success',
-      duration: 5000,
+      duration: 4000,
     })
 
     const query = { ...route.query }
@@ -64,6 +68,18 @@ const handleLogin = async () => {
 
   if (result.success && result.user) {
     const userRecord = result.user as Record<string, unknown>
+    if (userRecord.is_active === false && userRecord.is_password_changed !== false) {
+      clearClientAuthState()
+      const deactivatedMessage = 'Your account has been deactivated. Please contact your administrator.'
+      generalError.value = deactivatedMessage
+      addToast({
+        message: deactivatedMessage,
+        type: 'error',
+        duration: 6000,
+      })
+      return
+    }
+
     if (userRecord.is_password_changed === false || userRecord.password_expired === true) {
       router.push('/force-change-password')
       return
@@ -90,7 +106,7 @@ const handleLogin = async () => {
     addToast({
       message: generalError.value,
       type: 'error',
-      duration: 5000,
+      duration: 6000,
     })
   }
 }

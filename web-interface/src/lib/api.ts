@@ -37,9 +37,12 @@ api.interceptors.request.use((config) => {
 // Track whether a refresh is already in-flight to avoid parallel refresh calls
 let refreshPromise: Promise<void> | null = null
 
-function clearAuthAndRedirect() {
+const DEFAULT_EXPIRED_MESSAGE = 'Your session has expired. Please log in again.'
+const DEFAULT_DEACTIVATED_MESSAGE = 'Your account has been deactivated. Please contact your administrator.'
+
+function clearAuthAndRedirect(errorMessage: string = DEFAULT_EXPIRED_MESSAGE) {
   clearClientAuthState()
-  window.location.href = '/login?message=' + encodeURIComponent('Your session has expired. Please log in again.')
+  window.location.href = '/login?error=' + encodeURIComponent(errorMessage)
 }
 
 async function refreshSession() {
@@ -48,7 +51,16 @@ async function refreshSession() {
     await axios.post('/api/refresh', {}, { withCredentials: true })
   } catch (error) {
     const status = axios.isAxiosError(error) ? error.response?.status : undefined
-    if (status === 401 || status === 403) clearAuthAndRedirect()
+    const data = axios.isAxiosError(error)
+      ? (error.response?.data as { code?: string; message?: string } | undefined)
+      : undefined
+    if (status === 401 || status === 403) {
+      clearAuthAndRedirect(
+        data?.code === 'ACCOUNT_INACTIVE'
+          ? (data.message || DEFAULT_DEACTIVATED_MESSAGE)
+          : DEFAULT_EXPIRED_MESSAGE,
+      )
+    }
     throw error
   } finally {
     refreshPromise = null
@@ -60,11 +72,22 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config
+    const status = error.response?.status
+    const data = error.response?.data as { code?: string; message?: string } | undefined
+
+    if (
+      (status === 401 || status === 403) &&
+      data?.code === 'ACCOUNT_INACTIVE' &&
+      !originalRequest?.url?.includes('/api/login')
+    ) {
+      clearAuthAndRedirect(data.message || DEFAULT_DEACTIVATED_MESSAGE)
+      return Promise.reject(error)
+    }
 
     // Only attempt refresh on 401s that aren't the refresh/login endpoints themselves
     // and haven't already been retried once.
     if (
-      error.response?.status === 401 &&
+      status === 401 &&
       originalRequest &&
       !originalRequest._retried &&
       !originalRequest.url?.includes('/api/refresh') &&

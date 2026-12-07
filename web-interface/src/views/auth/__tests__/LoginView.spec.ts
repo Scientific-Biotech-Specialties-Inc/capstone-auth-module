@@ -1,36 +1,49 @@
-import { describe, it, expect, vi } from 'vitest'
-import { ref } from 'vue'
-import { mount } from '@vue/test-utils'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ref, nextTick } from 'vue'
+import { mount, flushPromises } from '@vue/test-utils'
 import { Eye, EyeOff } from 'lucide-vue-next'
 import LoginView from '../LoginView.vue'
 
+const mockPush = vi.fn()
+const mockReplace = vi.fn()
+const mockLogin = vi.fn()
+const mockAddToast = vi.fn()
+const mockLoginGeneralError = ref<string | null>(null)
+let mockQuery: Record<string, string> = {}
+
 vi.mock('vue-router', () => ({
   useRouter: () => ({
-    push: vi.fn(),
-    replace: vi.fn(),
-    currentRoute: { value: { query: {} } },
+    push: mockPush,
+    replace: mockReplace,
+    currentRoute: { value: { query: mockQuery } },
   }),
   useRoute: () => ({
-    query: {},
+    query: mockQuery,
   }),
 }))
 
 vi.mock('@/composables/useAuth', () => ({
   useAuth: () => ({
-    login: vi.fn(),
+    login: mockLogin,
     loginLoading: ref(false),
     loginErrors: ref({}),
-    loginGeneralError: ref(null),
+    loginGeneralError: mockLoginGeneralError,
   }),
 }))
 
 vi.mock('@/composables/useToast', () => ({
   useToast: () => ({
-    addToast: vi.fn(),
+    addToast: mockAddToast,
   }),
 }))
 
 describe('LoginView', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockQuery = {}
+    mockLoginGeneralError.value = null
+  })
+
   it('does not render the removed SBSI security footer text', () => {
     const wrapper = mount(LoginView, {
       global: {
@@ -71,5 +84,76 @@ describe('LoginView', () => {
     expect(passwordInput.attributes('type')).toBe('password')
     expect(toggleBtn.findComponent(EyeOff).exists()).toBe(true)
     expect(toggleBtn.findComponent(Eye).exists()).toBe(false)
+  })
+
+  it('shows red error toast and alert banner when mounted with ?error= query', async () => {
+    mockQuery = { error: 'Your account has been deactivated. Please contact your administrator.' }
+
+    const wrapper = mount(LoginView, {
+      global: {
+        stubs: {
+          ForgotPasswordModal: true,
+        },
+      },
+    })
+    await nextTick()
+
+    expect(mockAddToast).toHaveBeenCalledWith({
+      message: 'Your account has been deactivated. Please contact your administrator.',
+      type: 'error',
+      duration: 6000,
+    })
+    expect(wrapper.find('[role="alert"]').text()).toContain(
+      'Your account has been deactivated. Please contact your administrator.',
+    )
+  })
+
+  it('shows success toast when mounted with ?message= query', () => {
+    mockQuery = { message: 'Successfully logged out.' }
+
+    mount(LoginView, {
+      global: {
+        stubs: {
+          ForgotPasswordModal: true,
+        },
+      },
+    })
+
+    expect(mockAddToast).toHaveBeenCalledWith({
+      message: 'Successfully logged out.',
+      type: 'success',
+      duration: 4000,
+    })
+  })
+
+  it('stays on login and displays an error toast when login fails for deactivated account', async () => {
+    mockLogin.mockImplementation(async () => {
+      mockLoginGeneralError.value =
+        'Your account has been deactivated. Please contact your administrator.'
+      return { success: false, user: null }
+    })
+
+    const wrapper = mount(LoginView, {
+      global: {
+        stubs: {
+          ForgotPasswordModal: true,
+        },
+      },
+    })
+
+    await wrapper.find('#email').setValue('arnelsy2004@gmail.com')
+    await wrapper.find('#password').setValue('SecretPass123!')
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(mockPush).not.toHaveBeenCalledWith('/home')
+    expect(mockAddToast).toHaveBeenCalledWith({
+      message: 'Your account has been deactivated. Please contact your administrator.',
+      type: 'error',
+      duration: 6000,
+    })
+    expect(wrapper.find('[role="alert"]').text()).toContain(
+      'Your account has been deactivated. Please contact your administrator.',
+    )
   })
 })

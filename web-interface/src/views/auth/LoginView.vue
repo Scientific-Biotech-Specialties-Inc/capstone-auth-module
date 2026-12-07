@@ -4,7 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAuth } from '@/composables/useAuth'
 import { useToast } from '@/composables/useToast'
 import { isAllowedRedirectUrl } from '@/utils/redirectValidation'
-import { Eye, EyeOff, Loader2, ArrowLeft, Mail, Lock, ShieldCheck } from 'lucide-vue-next'
+import { Eye, EyeOff, Loader2, ArrowLeft, Mail, Lock } from 'lucide-vue-next'
 import ForgotPasswordModal from '@/views/auth/ForgotPassword.vue'
 
 const router = useRouter()
@@ -186,7 +186,7 @@ const handleLogin = async () => {
                 @click="togglePassword"
                 aria-label="Toggle password visibility"
               >
-                <Eye v-if="!showPassword" :size="18" />
+                <Eye v-if="showPassword" :size="18" />
                 <EyeOff v-else :size="18" />
               </button>
             </div>
@@ -203,12 +203,6 @@ const handleLogin = async () => {
             <span>{{ isLoading ? 'Signing in...' : 'Sign In' }}</span>
           </button>
         </form>
-
-        <!-- SECURITY NOTICE -->
-        <div class="security-footer">
-          <ShieldCheck :size="16" class="security-icon" />
-          <span>Protected by SBSI Central Identity Authority</span>
-        </div>
       </div>
     </div>
 
@@ -569,21 +563,6 @@ const handleLogin = async () => {
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
-}
-
-/* Security Notice */
-.security-footer {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  font-size: 12px;
-  color: #8d8b8f;
-  margin-top: 28px;
-}
-
-.security-icon {
-  color: #10b981;
 }
 
 /* --------------------------------------------------------------------------

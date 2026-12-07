@@ -8,7 +8,7 @@
           <img src="/images/sbsi-logo-variation1-white.webp" alt="Scientific Biotech Specialties, Inc." class="lp-logo-img" />
         </a>
 
-        <!-- Right: Links (Home, Systems, Features) + Login Button -->
+        <!-- Right: Links (Home, Features, Systems) + Login Button -->
         <div class="lp-nav-right">
           <nav class="lp-nav-links" aria-label="Main Navigation">
             <a 
@@ -20,20 +20,20 @@
               Home
             </a>
             <a 
-              href="#systems" 
-              class="lp-nav-link" 
-              :class="{ 'is-active': activeSection === 'systems' }"
-              @click.prevent="scrollToSection('systems')"
-            >
-              Systems
-            </a>
-            <a 
               href="#features" 
               class="lp-nav-link" 
               :class="{ 'is-active': activeSection === 'features' }"
               @click.prevent="scrollToSection('features')"
             >
               Features
+            </a>
+            <a 
+              href="#systems" 
+              class="lp-nav-link" 
+              :class="{ 'is-active': activeSection === 'systems' }"
+              @click.prevent="scrollToSection('systems')"
+            >
+              Systems
             </a>
           </nav>
 
@@ -43,6 +43,51 @@
             <router-link to="/login" class="lp-btn-login">
               Log in
             </router-link>
+          </div>
+
+          <!-- Mobile Burger Dropdown -->
+          <div class="lp-mobile-menu">
+            <DropdownMenuRoot>
+              <DropdownMenuTrigger as-child>
+                <button
+                  type="button"
+                  class="lp-burger-btn"
+                  aria-label="Open navigation menu"
+                >
+                  <Menu :size="20" />
+                </button>
+              </DropdownMenuTrigger>
+
+              <DropdownMenuPortal>
+                <DropdownMenuContent
+                  align="end"
+                  :side-offset="10"
+                  class="z-[1100] min-w-[184px] rounded-xl bg-white p-2 shadow-lg border border-slate-200 font-sans"
+                >
+                  <DropdownMenuItem
+                    class="flex items-center rounded-lg px-3 py-2 text-sm font-medium cursor-pointer outline-none transition-colors"
+                    :class="activeSection === 'hero' ? 'bg-[#252578] text-white font-semibold' : 'text-[#1E293B] hover:bg-slate-100 focus:bg-slate-100'"
+                    @select="scrollToSection('hero')"
+                  >
+                    Home
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    class="flex items-center rounded-lg px-3 py-2 text-sm font-medium cursor-pointer outline-none transition-colors mt-1"
+                    :class="activeSection === 'features' ? 'bg-[#252578] text-white font-semibold' : 'text-[#1E293B] hover:bg-slate-100 focus:bg-slate-100'"
+                    @select="scrollToSection('features')"
+                  >
+                    Features
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    class="flex items-center rounded-lg px-3 py-2 text-sm font-medium cursor-pointer outline-none transition-colors mt-1"
+                    :class="activeSection === 'systems' ? 'bg-[#252578] text-white font-semibold' : 'text-[#1E293B] hover:bg-slate-100 focus:bg-slate-100'"
+                    @select="scrollToSection('systems')"
+                  >
+                    Systems
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenuPortal>
+            </DropdownMenuRoot>
           </div>
         </div>
       </div>
@@ -73,7 +118,60 @@
       </div>
     </section>
 
-    <!-- SECTION 2: SLIDES OF THE 4 SYSTEMS (Systems) -->
+    <!-- SECTION 2: EVERYTHING YOUR TEAM NEEDS (Features) -->
+    <section id="features" class="lp-cards-section">
+      <div class="lp-section-container">
+        <!-- Section Heading -->
+        <div class="lp-section-head text-center">
+          <span class="lp-eyebrow">Comprehensive Features</span>
+          <h2 class="lp-section-title">Everything your team needs</h2>
+          <p class="lp-section-subtitle">
+            Four integrated systems designed to streamline your operations from end to end.
+          </p>
+        </div>
+
+        <!-- The Row of System Cards -->
+        <div class="lp-system-cards-grid">
+          <div
+            v-for="sys in allSystemCards"
+            :key="sys.id"
+            class="lp-sys-card"
+            :style="{ 
+              '--bottom-accent': sys.accentColor,
+              '--card-glow': sys.lightBg 
+            }"
+          >
+            <!-- Ambient Card Background Blob -->
+            <div class="lp-sys-ambient-blob"></div>
+
+            <!-- Top Icon Container -->
+            <div 
+              class="lp-sys-icon-box" 
+              :style="{ backgroundColor: sys.lightBg, color: sys.accentColor }"
+            >
+              <component :is="sys.icon" :size="24" />
+            </div>
+
+            <!-- Card Body Content -->
+            <div class="lp-sys-body">
+              <h4 class="lp-sys-title">{{ sys.title }}</h4>
+              <p class="lp-sys-desc">{{ sys.desc }}</p>
+            </div>
+
+            <!-- Quick Action Link / Button -->
+            <router-link to="/login" class="lp-sys-action-link" :style="{ color: sys.accentColor }">
+              <span>Explore {{ sys.shortTitle }}</span>
+              <ArrowRight :size="13" />
+            </router-link>
+
+            <!-- Bottom Color Accent Strip -->
+            <div class="lp-sys-bottom-accent"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: SLIDES OF THE 4 SYSTEMS (Systems) -->
     <section id="systems" class="lp-slides-section">
       <div class="lp-section-container">
         <!-- Section Header -->
@@ -269,59 +367,6 @@
       </div>
     </section>
 
-    <!-- SECTION 3: EVERYTHING YOUR TEAM NEEDS (Features) -->
-    <section id="features" class="lp-cards-section">
-      <div class="lp-section-container">
-        <!-- Section Heading -->
-        <div class="lp-section-head text-center">
-          <span class="lp-eyebrow">Comprehensive Features</span>
-          <h2 class="lp-section-title">Everything your team needs</h2>
-          <p class="lp-section-subtitle">
-            Four integrated systems designed to streamline your operations from end to end.
-          </p>
-        </div>
-
-        <!-- The Row of System Cards -->
-        <div class="lp-system-cards-grid">
-          <div
-            v-for="sys in allSystemCards"
-            :key="sys.id"
-            class="lp-sys-card"
-            :style="{ 
-              '--bottom-accent': sys.accentColor,
-              '--card-glow': sys.lightBg 
-            }"
-          >
-            <!-- Ambient Card Background Blob -->
-            <div class="lp-sys-ambient-blob"></div>
-
-            <!-- Top Icon Container -->
-            <div 
-              class="lp-sys-icon-box" 
-              :style="{ backgroundColor: sys.lightBg, color: sys.accentColor }"
-            >
-              <component :is="sys.icon" :size="24" />
-            </div>
-
-            <!-- Card Body Content -->
-            <div class="lp-sys-body">
-              <h4 class="lp-sys-title">{{ sys.title }}</h4>
-              <p class="lp-sys-desc">{{ sys.desc }}</p>
-            </div>
-
-            <!-- Quick Action Link / Button -->
-            <router-link to="/login" class="lp-sys-action-link" :style="{ color: sys.accentColor }">
-              <span>Explore {{ sys.shortTitle }}</span>
-              <ArrowRight :size="13" />
-            </router-link>
-
-            <!-- Bottom Color Accent Strip -->
-            <div class="lp-sys-bottom-accent"></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <!-- FOOTER (Enhanced ONE UI Compliant) -->
     <footer class="lp-footer">
       <div class="lp-footer-container">
@@ -375,13 +420,13 @@
                 </a>
               </li>
               <li>
-                <a href="#systems" class="lp-footer-link-item" @click.prevent="scrollToSection('systems')">
-                  Explore 4 Systems
+                <a href="#features" class="lp-footer-link-item" @click.prevent="scrollToSection('features')">
+                  Platform Features
                 </a>
               </li>
               <li>
-                <a href="#features" class="lp-footer-link-item" @click.prevent="scrollToSection('features')">
-                  Platform Features
+                <a href="#systems" class="lp-footer-link-item" @click.prevent="scrollToSection('systems')">
+                  Explore 4 Systems
                 </a>
               </li>
               <li>
@@ -438,7 +483,15 @@ import {
   ShieldCheck,
   ChevronLeft,
   ChevronRight,
+  Menu,
 } from 'lucide-vue-next';
+import {
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
+  DropdownMenuPortal,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from 'radix-vue';
 
 // ==========================================
 // 1. DATA MODELS & CONFIGURATION
@@ -918,6 +971,28 @@ onUnmounted(() => {
   background-color: #1e1e66;
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(46, 133, 216, 0.35);
+}
+
+.lp-mobile-menu {
+  display: none;
+}
+
+.lp-burger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.lp-burger-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
 }
 
 .lp-btn-login:active {
@@ -1893,6 +1968,11 @@ onUnmounted(() => {
 
   .lp-nav-divider {
     display: none;
+  }
+
+  .lp-mobile-menu {
+    display: flex;
+    align-items: center;
   }
 
   .lp-slides-section {

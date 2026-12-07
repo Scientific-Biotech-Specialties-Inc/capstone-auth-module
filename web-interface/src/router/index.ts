@@ -104,6 +104,12 @@ const routes = [
         component: () =>
           import("../components/audit/AuditTrailManagement.vue"),
       },
+      {
+        path: "notifications",
+        name: "admin-notifications",
+        component: () =>
+          import("../components/notifications/NotificationsPage.vue"),
+      },
     ],
   },
 ];

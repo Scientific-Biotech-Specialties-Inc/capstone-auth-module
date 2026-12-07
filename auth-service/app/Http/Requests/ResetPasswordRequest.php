@@ -2,8 +2,8 @@
 
 namespace App\Http\Requests;
 
+use App\Services\PasswordPolicyService;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rules\Password;
 
 class ResetPasswordRequest extends FormRequest
 {
@@ -20,19 +20,16 @@ class ResetPasswordRequest extends FormRequest
      *
      * @return array<string, \Illuminate\Contracts\Validation\ValidationRule|array<mixed>|string>
      */
-    public function rules(): array
+    public function rules(PasswordPolicyService $policyService): array
     {
         return [
             'token' => ['required', 'string'],
             'password' => [
                 'required',
                 'string',
-                'max:255',
-                Password::min(12)
-                    ->letters()
-                    ->mixedCase()
-                    ->numbers()
-                    ->symbols()
+                'max:128',
+                'confirmed',
+                $policyService->passwordRule(),
             ],
         ];
     }

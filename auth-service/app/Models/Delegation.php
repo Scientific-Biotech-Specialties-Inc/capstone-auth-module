@@ -13,6 +13,9 @@ class Delegation extends Model
         'start_date',
         'end_date',
         'status',
+        'delegation_type',
+        'created_by_user_id',
+        'reason',
         'revoked_at',
         'revoked_by',
     ];
@@ -44,6 +47,11 @@ class Delegation extends Model
     public function revokedBy()
     {
         return $this->belongsTo(User::class, 'revoked_by');
+    }
+
+    public function createdBy()
+    {
+        return $this->belongsTo(User::class, 'created_by_user_id');
     }
 
     /**

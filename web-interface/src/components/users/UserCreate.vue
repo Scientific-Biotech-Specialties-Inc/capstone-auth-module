@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { reactive, onMounted } from 'vue'
 import { useUsers } from '@/composables/useUsers'
-import { Loader2, AlertCircle, ArrowLeft } from 'lucide-vue-next'
+import { Loader2, UserPlus, AlertCircle, ArrowLeft } from 'lucide-vue-next'
+import PageLoadNotice from '../common/PageLoadNotice.vue'
 
 const {
   roles,
   departments,
   branches,
   isLoadingData,
+  metadataIncomplete,
   isSubmitting,
   errors,
   fetchCreateFormData,
@@ -50,8 +52,14 @@ const handleSubmit = async () => {
       </router-link>
     </div>
 
-    <div v-if="isLoadingData" class="flex items-center justify-center h-64 bg-white rounded-3xl border border-slate-200">
-      <Loader2 class="h-8 w-8 text-slate-400 animate-spin" />
+    <PageLoadNotice v-if="metadataIncomplete" message="Some account options are unavailable. Reload the page to try again." />
+
+    <div v-if="isLoadingData" role="status" class="grid gap-8 md:grid-cols-2">
+      <span class="sr-only">Loading account options</span>
+      <div v-for="card in 2" :key="card" aria-hidden="true" class="space-y-4 rounded-2xl bg-white p-8 shadow-sm">
+        <div class="h-6 w-40 animate-pulse rounded-md bg-slate-100" />
+        <div v-for="field in 3" :key="field" class="h-12 animate-pulse rounded-md bg-slate-100" />
+      </div>
     </div>
 
     <form v-else @submit.prevent="handleSubmit" class="grid grid-cols-1 md:grid-cols-2 gap-8">

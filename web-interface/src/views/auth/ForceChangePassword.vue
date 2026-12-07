@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { reactive, ref, onMounted, computed } from 'vue'
+import { reactive, ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuth } from '@/composables/useAuth'
-import { Loader2, Eye, EyeOff, ArrowRight, LogOut, CheckCircle } from 'lucide-vue-next'
+import { authService } from '@/services/authService'
+import { Loader2, Eye, EyeOff, ArrowRight, LogOut, CheckCircle, Clock } from 'lucide-vue-next'
 import { useToast } from '@/composables/useToast'
 
 const router = useRouter()
@@ -25,13 +26,76 @@ const form = reactive({
 const showCurrentPassword = ref(false)
 const showNewPassword = ref(false)
 const showConfirmPassword = ref(false)
+const minLength = ref(12)
+const changeReason = ref<'temporary_password' | 'password_expired'>('temporary_password')
+const expiresAtMs = ref<number | null>(null)
+const remainingMinutes = ref<number | null>(null)
+let windowTimer: ReturnType<typeof setInterval> | null = null
 
-onMounted(() => {
+function refreshRemainingMinutes() {
+  if (!expiresAtMs.value) {
+    remainingMinutes.value = null
+    return
+  }
+  const diffMs = expiresAtMs.value - Date.now()
+  remainingMinutes.value = diffMs <= 0 ? 0 : Math.ceil(diffMs / 60000)
+}
+
+onMounted(async () => {
   // If user doesn't exist, kick them to login
   const userStr = localStorage.getItem('user')
   if (!userStr) {
     router.push('/login')
+    return
   }
+
+  try {
+    const parsedUser = JSON.parse(userStr)
+    if (parsedUser?.password_expired) {
+      changeReason.value = 'password_expired'
+    }
+  } catch {
+    // Ignore malformed snapshot
+  }
+
+  const ctxRaw = sessionStorage.getItem('password_change_context')
+  if (ctxRaw) {
+    try {
+      const ctx = JSON.parse(ctxRaw)
+      if (ctx.reason === 'password_expired') changeReason.value = 'password_expired'
+      if (typeof ctx.minLength === 'number' && ctx.minLength >= 8) minLength.value = ctx.minLength
+      if (ctx.expiresAt) {
+        const parsed = Date.parse(ctx.expiresAt)
+        if (!Number.isNaN(parsed)) {
+          expiresAtMs.value = parsed
+          refreshRemainingMinutes()
+          windowTimer = setInterval(refreshRemainingMinutes, 30000)
+        }
+      }
+    } catch {
+      // Ignore malformed context
+    }
+  }
+
+  try {
+    const { data } = await authService.getPasswordPolicy()
+    if (data?.policy?.min_length) {
+      minLength.value = data.policy.min_length
+    }
+  } catch {
+    // Keep default 12-char policy if fetch fails
+  }
+})
+
+onUnmounted(() => {
+  if (windowTimer) clearInterval(windowTimer)
+})
+
+const isWindowExpired = computed(() => remainingMinutes.value === 0)
+const isWindowLow = computed(() => remainingMinutes.value !== null && remainingMinutes.value > 0 && remainingMinutes.value <= 2)
+const formattedExpiryClock = computed(() => {
+  if (!expiresAtMs.value) return ''
+  return new Date(expiresAtMs.value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 })
 
 const toggleCurrentPassword = () => {
@@ -46,31 +110,33 @@ const toggleConfirmPassword = () => {
   showConfirmPassword.value = !showConfirmPassword.value
 }
 
-const reqLength = computed(() => form.new_password.length >= 12)
+const reqLength = computed(() => form.new_password.length >= minLength.value)
+const reqUpper = computed(() => /[A-Z]/.test(form.new_password))
+const reqLower = computed(() => /[a-z]/.test(form.new_password))
 const reqNumber = computed(() => /[0-9]/.test(form.new_password))
 const reqSymbol = computed(() => /[^A-Za-z0-9]/.test(form.new_password))
-const reqUpper = computed(() => /[A-Z]/.test(form.new_password))
+const passwordsMatch = computed(() => form.new_password_confirmation.length > 0 && form.new_password === form.new_password_confirmation)
 
 const passwordScore = computed(() => {
   let score = 0
   if (reqLength.value) score++
+  if (reqUpper.value) score++
+  if (reqLower.value) score++
   if (reqNumber.value) score++
   if (reqSymbol.value) score++
-  if (reqUpper.value) score++
   return score
 })
 
-const strengthProgressWidth = computed(() => `${(passwordScore.value / 4) * 100}%`)
+const strengthProgressWidth = computed(() => `${(passwordScore.value / 5) * 100}%`)
 const strengthProgressColor = computed(() => {
-  if (passwordScore.value <= 1) return '#ef4444' // red-500
-  if (passwordScore.value <= 2) return '#f97316' // orange-500
-  if (passwordScore.value === 3) return '#eab308' // yellow-500
-  return '#059669' // emerald-600
+  if (passwordScore.value <= 1) return '#ef4444'
+  if (passwordScore.value <= 2) return '#f97316'
+  if (passwordScore.value <= 4) return '#eab308'
+  return '#059669'
 })
 
 const handleSubmit = async () => {
-  // Client-side quick check
-  if (!reqLength.value || !reqNumber.value || !reqSymbol.value || !reqUpper.value) {
+  if (passwordScore.value < 5) {
     addToast({
       message: 'Please meet all password requirements.',
       type: 'error',
@@ -88,7 +154,7 @@ const handleSubmit = async () => {
   }
 
   const result = await changePassword(form)
-  
+
   if (result?.success && isSuccess.value) {
     addToast({
       message: result.message || 'Password updated successfully. Redirecting...',
@@ -97,7 +163,17 @@ const handleSubmit = async () => {
     })
     setTimeout(() => {
       router.push('/home')
-    }, 2000)
+    }, 1500)
+    return
+  }
+
+  if (result?.windowExpired) {
+    addToast({
+      message: result.message || 'Session timed out. Please sign in again.',
+      type: 'info',
+      duration: 5000
+    })
+    router.push({ name: 'login' })
     return
   }
 
@@ -130,11 +206,40 @@ const handleLogout = async () => {
     <!-- ── RIGHT PANEL (Update Password Form) ── -->
     <div class="right-panel">
       <div class="w-full max-w-[380px] animate-in slide-in-from-right-4 duration-700 mx-auto px-6">
-        <header class="mb-8 text-center sm:text-left">
-
+        <header class="mb-6 text-center sm:text-left">
           <h2 class="text-2xl font-bold text-[#252578] mb-1.5 tracking-tight">Update Password</h2>
-          <p class="text-[13px] text-[#464651]">A mandatory password rotation is required for your role.</p>
+          <p class="text-[13px] text-[#464651]">
+            {{ changeReason === 'password_expired'
+              ? 'Your password has reached the scheduled rotation period. Set a new password to continue.'
+              : 'Please replace your temporary password to activate your account.' }}
+          </p>
         </header>
+
+        <div
+          v-if="remainingMinutes !== null"
+          class="mb-6 rounded-lg border px-3.5 py-2.5 text-xs flex items-start gap-2.5"
+          :class="isWindowExpired
+            ? 'bg-[#FFFBEB] border-amber-300 text-amber-800'
+            : isWindowLow
+              ? 'bg-[#FFFBEB] border-amber-200 text-amber-800'
+              : 'bg-[#F8F9FA] border-slate-200 text-[#464651]'"
+        >
+          <Clock :size="15" class="shrink-0 mt-0.5 text-[#8086A3]" />
+          <div class="flex-1">
+            <template v-if="isWindowExpired">
+              <span>This update session has timed out. </span>
+              <button type="button" class="font-semibold text-[#252578] underline cursor-pointer" @click="handleLogout">
+                Sign in again
+              </button>
+              <span> for a fresh session.</span>
+            </template>
+            <template v-else>
+              <span>
+                Take your time — this session stays open for about {{ remainingMinutes }} min (until {{ formattedExpiryClock }}). You can always sign in again if it closes.
+              </span>
+            </template>
+          </div>
+        </div>
 
         <div v-if="generalError" class="login-error" role="alert">
           {{ generalError }}
@@ -206,7 +311,15 @@ const handleLogout = async () => {
               <div class="grid grid-cols-2 gap-2.5">
                 <div class="requirement-item" :class="{ 'met': reqLength }">
                   <CheckCircle :size="14" :stroke-width="reqLength ? 3 : 2" />
-                  <span>12+ characters</span>
+                  <span>{{ minLength }}+ characters</span>
+                </div>
+                <div class="requirement-item" :class="{ 'met': reqUpper }">
+                  <CheckCircle :size="14" :stroke-width="reqUpper ? 3 : 2" />
+                  <span>Uppercase letter</span>
+                </div>
+                <div class="requirement-item" :class="{ 'met': reqLower }">
+                  <CheckCircle :size="14" :stroke-width="reqLower ? 3 : 2" />
+                  <span>Lowercase letter</span>
                 </div>
                 <div class="requirement-item" :class="{ 'met': reqNumber }">
                   <CheckCircle :size="14" :stroke-width="reqNumber ? 3 : 2" />
@@ -215,10 +328,6 @@ const handleLogout = async () => {
                 <div class="requirement-item" :class="{ 'met': reqSymbol }">
                   <CheckCircle :size="14" :stroke-width="reqSymbol ? 3 : 2" />
                   <span>Special symbol</span>
-                </div>
-                <div class="requirement-item" :class="{ 'met': reqUpper }">
-                  <CheckCircle :size="14" :stroke-width="reqUpper ? 3 : 2" />
-                  <span>Uppercase letter</span>
                 </div>
               </div>
             </div>
@@ -245,6 +354,9 @@ const handleLogout = async () => {
                 <EyeOff v-else :size="18" />
               </button>
             </div>
+            <p v-if="form.new_password_confirmation && !passwordsMatch" class="field-error">
+              Passwords do not match.
+            </p>
           </div>
 
           <!-- Action Button -->
@@ -252,7 +364,7 @@ const handleLogout = async () => {
             <button 
               type="submit" 
               class="login-btn group"
-              :disabled="isLoading || passwordScore < 4"
+              :disabled="isLoading || isWindowExpired || passwordScore < 5 || !passwordsMatch"
             >
               <template v-if="isLoading">
                 <Loader2 class="btn-spinner" :size="20" />

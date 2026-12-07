@@ -13,6 +13,12 @@
 #   ${TICKETING_WEB_URL}     Ticketing UI
 #   ${TICKETING_GATEWAY_URL} Ticketing Gateway / Storage
 
+map "$request_method:$uri:$http_accept" $auth_portal_navigation {
+    default 0;
+    ~*^[^:]+:/(api|oauth|prs|cms|serms|ticketing|storage)(/|:) 0;
+    ~*^(GET|HEAD):[^:]*:.*text/html 1;
+}
+
 server {
     listen 5173;
     server_name _;
@@ -43,6 +49,12 @@ server {
     # Auth module web UI at the root (login page, callback handler)
     # ------------------------------------------------------------------------
     location / {
+        # Select the document proxy before enabling interception of upstream errors.
+        recursive_error_pages on;
+        error_page 418 = @auth_portal_document;
+        error_page 502 503 504 = @subgroup_offline;
+        if ($auth_portal_navigation) { return 418; }
+
         proxy_pass ${AUTH_WEB_URL};
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -52,6 +64,31 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location @auth_portal_document {
+        proxy_intercept_errors on;
+        error_page 500 502 503 504 /__auth_portal_unavailable.html;
+        proxy_pass ${AUTH_WEB_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $proxy_host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location = /__auth_portal_unavailable.html {
+        internal;
+        root /usr/share/nginx/html;
+        add_header Cache-Control "no-store" always;
+        add_header Retry-After $upstream_http_retry_after always;
+    }
+
+    location = /__auth_portal_error_mascot.png {
+        root /usr/share/nginx/html;
     }
 
     # ------------------------------------------------------------------------

@@ -63,6 +63,12 @@ const handleLogin = async () => {
   const result = await login(form)
 
   if (result.success && result.user) {
+    const userRecord = result.user as Record<string, unknown>
+    if (userRecord.is_password_changed === false || userRecord.password_expired === true) {
+      router.push('/force-change-password')
+      return
+    }
+
     // Idempotent SSO bounce: fire at most once.
     if (hasRedirected.value) {
       return

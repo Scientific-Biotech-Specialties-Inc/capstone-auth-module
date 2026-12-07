@@ -11,9 +11,7 @@ use Illuminate\Support\Facades\Log;
 
 class BrevoEmailNotificationService implements EmailNotificationServiceInterface
 {
-    public function __construct(private readonly EmailTemplateRegistry $templateRegistry)
-    {
-    }
+    public function __construct(private readonly EmailTemplateRegistry $templateRegistry) {}
 
     public function queueNotification(
         string $templateKey,
@@ -41,20 +39,27 @@ class BrevoEmailNotificationService implements EmailNotificationServiceInterface
 
     public function sendNotification(EmailNotification $notification): void
     {
+        $templateKey = (string) ($notification->template_key ?: $notification->notification_type);
+        $rendered = $this->templateRegistry->render($templateKey, $notification->payload ?? []);
+
         $response = Http::baseUrl((string) config('services.brevo.base_url'))
             ->acceptJson()
             ->withHeaders([
                 'api-key' => (string) config('services.brevo.api_key'),
             ])
             ->post('/smtp/email', [
+                'sender' => [
+                    'name' => (string) (config('mail.from.name') ?: config('app.name', 'SBSI')),
+                    'email' => (string) (config('mail.from.address') ?: 'noreply@sbsi.tech'),
+                ],
                 'to' => [
                     [
                         'email' => $notification->recipient_email,
                     ],
                 ],
-                'templateId' => (int) $notification->template_id,
-                'params' => $notification->payload,
-                'subject' => $notification->subject,
+                'subject' => $notification->subject ?: $this->templateRegistry->getDefaultSubject($templateKey),
+                'htmlContent' => $rendered['html'],
+                'textContent' => $rendered['text'],
             ]);
 
         try {

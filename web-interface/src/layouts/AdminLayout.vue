@@ -14,12 +14,11 @@ import {
   ChevronDown, 
   History,
   MapPin,
-  X,
-  ArrowRight
+  LockKeyhole
 } from 'lucide-vue-next'
 import sidebarLogo from '@/assets/logo.png'
 import { useAuth } from '@/composables/useAuth'
-import { useNotifications, formatRelativeTime, type NotificationAlert } from '@/composables/useNotifications'
+import { isSuperAdmin } from '@/utils/role'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import IncidentDetailsModal from '@/components/notifications/IncidentDetailsModal.vue'
 
@@ -201,8 +200,16 @@ onMounted(async () => {
 
   try {
     const res = await fetchCurrentUser()
+    if (res.passwordChangeRequired) {
+      router.push('/force-change-password')
+      return
+    }
     if (res.success && res.user) {
       user.value = res.user
+      const record = res.user as Record<string, unknown>
+      if (record.is_password_changed === false || record.password_expired === true) {
+        router.push('/force-change-password')
+      }
     }
   } catch (err) {
     // handled internally
@@ -383,6 +390,17 @@ onUnmounted(() => {
             >
               <History :size="20" class="flex-shrink-0" />
               <span class="sidebar-nav-label" :class="{ 'md:hidden': isSidebarCollapsed }">Audit Trail</span>
+            </router-link>
+
+            <router-link 
+              v-if="isSuperAdmin(user)"
+              to="/admin/password-policy" 
+              class="sidebar-nav-item"
+              :class="{ 'sidebar-nav-active': route.path.startsWith('/admin/password-policy') }"
+              :title="isSidebarCollapsed ? 'Password Policy' : ''"
+            >
+              <LockKeyhole :size="20" class="flex-shrink-0" />
+              <span v-show="!isSidebarCollapsed" class="sidebar-nav-label">Password Policy</span>
             </router-link>
           </div>
         </nav>

@@ -12,6 +12,7 @@ export interface FetchCurrentUserResult {
   user: unknown
   passwordChangeRequired?: boolean
   sessionExpired?: boolean
+  status?: number
 }
 
 export function useAuth() {
@@ -38,6 +39,17 @@ export function useAuth() {
         localStorage.setItem('user', JSON.stringify(user))
       } else {
         localStorage.removeItem('user')
+      }
+
+      if (data?.password_change_required) {
+        sessionStorage.setItem('password_change_context', JSON.stringify({
+          reason: data.password_change_reason || 'temporary_password',
+          expiresAt: data.password_change_expires_at || null,
+          windowMinutes: data.force_change_window_minutes || 15,
+          minLength: data.min_password_length || 12,
+        }))
+      } else {
+        sessionStorage.removeItem('password_change_context')
       }
 
       return { success: true, user }
@@ -104,6 +116,17 @@ export function useAuth() {
         localStorage.removeItem('user')
       }
 
+      if (data?.password_change_required) {
+        sessionStorage.setItem('password_change_context', JSON.stringify({
+          reason: data.password_change_reason || 'temporary_password',
+          expiresAt: data.password_change_expires_at || null,
+          windowMinutes: data.force_change_window_minutes || 15,
+          minLength: data.min_password_length || 12,
+        }))
+      } else {
+        sessionStorage.removeItem('password_change_context')
+      }
+
       return { success: true, user }
     } catch (error: any) {
       if (error.response?.status === 403) {
@@ -125,7 +148,7 @@ export function useAuth() {
       }
 
       // Network or other failures — keep the current client state intact.
-      return { success: false, user: null }
+      return { success: false, user: null, status: error.response?.status }
     }
   }
 
@@ -237,17 +260,24 @@ export function useAuth() {
     try {
       const response = await authService.changePassword(payload)
       changePasswordSuccess.value = true
-      
-      // Update local storage user flag
-      const userStr = localStorage.getItem('user')
-      if (userStr && userStr !== 'undefined') {
-        try {
-          const user = JSON.parse(userStr)
-          user.is_password_changed = true
-          user.is_active = true
-          localStorage.setItem('user', JSON.stringify(user))
-        } catch {
-          // Corrupt snapshot — ignore, server is source of truth.
+      sessionStorage.removeItem('password_change_context')
+
+      const serverUser = response.data?.user
+      if (serverUser && typeof serverUser === 'object') {
+        localStorage.setItem('user', JSON.stringify(serverUser))
+      } else {
+        // Fallback if an older response omits user payload
+        const userStr = localStorage.getItem('user')
+        if (userStr && userStr !== 'undefined') {
+          try {
+            const user = JSON.parse(userStr)
+            user.is_password_changed = true
+            user.password_expired = false
+            user.is_active = true
+            localStorage.setItem('user', JSON.stringify(user))
+          } catch {
+            // Corrupt snapshot — ignore, server is source of truth.
+          }
         }
       }
 
@@ -258,6 +288,14 @@ export function useAuth() {
     } catch (error: any) {
       if (error.response?.status === 422) {
         changePasswordErrors.value = error.response.data.errors
+      } else if (error.response?.status === 401 && error.response?.data?.code === 'PASSWORD_CHANGE_WINDOW_EXPIRED') {
+        clearClientAuthState()
+        changePasswordGeneralError.value = error.response.data.message
+        return {
+          success: false,
+          windowExpired: true,
+          message: error.response.data.message,
+        }
       } else {
         changePasswordGeneralError.value = error.response?.data?.message || 'Failed to change password.'
       }

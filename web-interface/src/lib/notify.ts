@@ -53,7 +53,7 @@ export function notifySuccess(message: string) {
  * Handles API errors according to the hybrid toast policy:
  * 1. Duplicates trigger an error toast ("DUPLICATE DETECTED, THIS ... ALREADY EXISTS.")
  * 2. Non-duplicate 422 validation errors do NOT trigger a toast (handled inline by form fields).
- * 3. Network, server (500), 403, and other operational errors trigger an error toast with backend message or fallback.
+ * 3. Server and network failures use the supplied recovery copy. Other HTTP errors may use the API message.
  */
 export function notifyApiError(
   err: any,
@@ -72,7 +72,9 @@ export function notifyApiError(
     return { isDuplicate: false, message: '' }
   }
 
-  const message = err?.response?.data?.message || fallback
+  const status = err?.response?.status
+  const apiMessage = err?.response?.data?.message
+  const message = status < 500 && typeof apiMessage === 'string' && apiMessage ? apiMessage : fallback
   toast.error(message)
   return { isDuplicate: false, message }
 }

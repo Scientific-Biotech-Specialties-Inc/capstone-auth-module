@@ -3,6 +3,7 @@
 // with reactive Vue state for the admin user management pages.
 
 import { ref } from 'vue'
+import { usePageLoad } from '@/composables/usePageLoad'
 import { userService } from '@/services/userService'
 import { notifySuccess, notifyApiError } from '@/lib/notify'
 import type { User, Role, Department, Branch, PaginationMeta, CreateUserPayload } from '@/types'
@@ -13,7 +14,13 @@ export function useUsers() {
   const roles = ref<Role[]>([])
   const departments = ref<Department[]>([])
   const branches = ref<Branch[]>([])
-  const isLoading = ref(true)
+  const {
+    loading: isLoading,
+    error: listError,
+    blockingError: blockingListError,
+    load: loadUsers,
+  } = usePageLoad()
+  const metadataIncomplete = ref(false)
   const pagination = ref<PaginationMeta>({
     current_page: 1,
     last_page: 1,
@@ -28,35 +35,33 @@ export function useUsers() {
     per_page: 15,
   })
 
-  const fetchUsers = async (page = 1) => {
-    isLoading.value = true
-    try {
-      const response = await userService.fetchUsers({ page, ...filters.value })
-      users.value = response.data.data
+  const fetchUsers = (page = 1) => loadUsers(
+    () => userService.fetchUsers({ page, ...filters.value }),
+    ({ data }) => {
+      if (!Array.isArray(data?.data)) throw new Error('User records are missing')
+      users.value = data.data
       pagination.value = {
-        current_page: response.data.current_page,
-        last_page: response.data.last_page,
-        total: response.data.total,
+        current_page: data.current_page,
+        last_page: data.last_page,
+        total: data.total,
       }
-    } catch (err) {
-      console.error('Failed to fetch users', err)
-    } finally {
-      isLoading.value = false
     }
-  }
+  )
 
   const fetchMetadata = async () => {
     try {
-      const [rolesRes, deptsRes, branchesRes] = await Promise.allSettled([
+      const results = await Promise.allSettled([
         userService.fetchRoleOptions(),
         userService.fetchDepartmentOptions(),
         userService.fetchBranchOptions(),
       ])
+      const [rolesRes, deptsRes, branchesRes] = results
       if (rolesRes.status === 'fulfilled') roles.value = rolesRes.value.data
       if (deptsRes.status === 'fulfilled') departments.value = deptsRes.value.data
       if (branchesRes.status === 'fulfilled') branches.value = branchesRes.value.data
-    } catch (err) {
-      console.error('Failed to fetch metadata', err)
+      metadataIncomplete.value = results.some(result => result.status === 'rejected')
+    } catch {
+      metadataIncomplete.value = true
     }
   }
 
@@ -69,16 +74,7 @@ export function useUsers() {
 
   const fetchCreateFormData = async () => {
     try {
-      const [rolesRes, deptsRes, branchesRes] = await Promise.allSettled([
-        userService.fetchRoleOptions(),
-        userService.fetchDepartmentOptions(),
-        userService.fetchBranchOptions(),
-      ])
-      if (rolesRes.status === 'fulfilled') roles.value = rolesRes.value.data
-      if (deptsRes.status === 'fulfilled') departments.value = deptsRes.value.data
-      if (branchesRes.status === 'fulfilled') branches.value = branchesRes.value.data
-    } catch {
-      generalError.value = 'Failed to load roles, departments, or branches.'
+      await fetchMetadata()
     } finally {
       isLoadingData.value = false
     }
@@ -192,6 +188,9 @@ export function useUsers() {
     departments,
     branches,
     isLoading,
+    listError,
+    blockingListError,
+    metadataIncomplete,
     pagination,
     filters,
     fetchUsers,

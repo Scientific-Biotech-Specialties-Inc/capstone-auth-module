@@ -16,9 +16,97 @@
       href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap"
     />
     <title>SBSI - Scientific Biotech Specialties, Inc.</title>
+    <style>
+      body { margin: 0; }
+
+      .app-startup {
+        box-sizing: border-box;
+        min-height: 100vh;
+        padding: 32px;
+        display: grid;
+        place-items: center;
+        background: #F8F9FA;
+        color: #1E293B;
+        font-family: Poppins, sans-serif;
+        text-align: center;
+      }
+
+      .app-startup[hidden] { display: none; }
+      .app-startup-content { display: grid; justify-items: center; gap: 24px; }
+      .app-startup-content h1 { margin: 0; font-size: 24px; color: #252578; }
+      .app-startup-content p { margin: 8px 0 0; font-size: 14px; }
+      .app-startup-content img { width: 128px; height: auto; }
+      .app-startup-content a {
+        padding: 8px 16px;
+        border-radius: 6px;
+        background: #252578;
+        color: #FFFFFF;
+        font-size: 14px;
+        font-weight: 700;
+        text-decoration: none;
+      }
+
+      .app-startup-content a:hover { background: #2F2F8E; }
+      .app-startup-content a:focus-visible { outline: 2px solid #2E85D8; outline-offset: 2px; }
+      .app-startup-skeleton { width: 192px; height: 24px; border-radius: 6px; background: #EFF6FF; }
+
+      @media (min-width: 640px) {
+        .app-startup-content img { width: 192px; }
+      }
+    </style>
+    <noscript>
+      <style>
+        #app-starting { display: none; }
+        #app-startup-error[hidden] { display: grid; }
+      </style>
+    </noscript>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div id="app-starting" class="app-startup" role="status" aria-label="Loading the Auth Portal">
+        <div class="app-startup-skeleton" aria-hidden="true"></div>
+      </div>
+      <main id="app-startup-error" class="app-startup" hidden>
+        <div class="app-startup-content">
+          <img src="/sbsi-mascot.png" alt="" width="1494" height="1808" loading="lazy" />
+          <div>
+            <h1 tabindex="-1">Something went wrong</h1>
+            <p>The Auth Portal could not start.</p>
+          </div>
+          <a href="/">Go back</a>
+        </div>
+      </main>
+    </div>
+    <script>
+      (() => {
+        const startup = document.getElementById('app-starting')
+        const startupError = document.getElementById('app-startup-error')
+
+        function showStartupError() {
+          if (!startup.isConnected || !startupError.hidden) return
+          startup.hidden = true
+          startupError.hidden = false
+          startupError.querySelector('h1').focus()
+
+          if (document.referrer) {
+            const previous = new URL(document.referrer)
+            const portalPath = /^\/(?:home|login|forgot-password|admin(?:\/(?:users(?:\/create)?|roles(?:\/[^/]+\/permissions)?|permissions|departments|branches|audit-trail))?)?\/?$/
+
+            if (previous.origin === location.origin && previous.pathname !== location.pathname
+              && portalPath.test(previous.pathname)) {
+              startupError.querySelector('a').href = previous.href
+            }
+          }
+        }
+
+        window.addEventListener('error', (event) => {
+          if (event.target instanceof HTMLScriptElement && event.target.type === 'module') {
+            showStartupError()
+          }
+        }, true)
+        window.setTimeout(showStartupError, 15000)
+      })()
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

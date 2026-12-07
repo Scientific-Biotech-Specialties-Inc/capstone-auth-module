@@ -65,6 +65,30 @@ class DelegationController extends Controller
     }
 
     /**
+     * POST /admin/delegations — admin proxy delegation for an absent or missing holder.
+     */
+    public function adminStore(Request $request)
+    {
+        Gate::authorize('manage-roles');
+
+        $validated = $request->validate([
+            'role_id'           => 'required|integer|exists:roles,id',
+            'delegate_user_id'  => 'required|integer|exists:users,id',
+            'delegator_user_id' => 'nullable|integer|exists:users,id',
+            'start_date'        => 'required|date',
+            'end_date'          => 'required|date',
+            'reason'            => 'nullable|string|max:500',
+        ]);
+
+        $delegation = $this->delegationService->createAdminDelegation($validated, $request->user());
+
+        return response()->json(
+            $this->format($delegation->load(['delegator.profile', 'delegate.profile', 'role']), includeDelegator: true),
+            201
+        );
+    }
+
+    /**
      * DELETE /admin/delegations/{id} — admin revoke of any delegation.
      */
     public function adminRevoke(Request $request, $id)
@@ -82,14 +106,16 @@ class DelegationController extends Controller
     private function format($delegation, bool $includeDelegator = false): array
     {
         $data = [
-            'id'           => $delegation->id,
-            'role_id'      => $delegation->role_id,
-            'role_name'    => $delegation->role?->name,
-            'delegate'     => $this->formatUserSummary($delegation->delegate),
-            'start_date'   => $delegation->start_date?->toDateString(),
-            'end_date'     => $delegation->end_date?->toDateString(),
-            'status'       => $delegation->status,
-            'revoked_at'   => $delegation->revoked_at?->toIso8601String(),
+            'id'              => $delegation->id,
+            'role_id'         => $delegation->role_id,
+            'role_name'       => $delegation->role?->name,
+            'delegate'        => $this->formatUserSummary($delegation->delegate),
+            'start_date'      => $delegation->start_date?->toDateString(),
+            'end_date'        => $delegation->end_date?->toDateString(),
+            'status'          => $delegation->status,
+            'delegation_type' => $delegation->delegation_type ?? 'self',
+            'reason'          => $delegation->reason,
+            'revoked_at'      => $delegation->revoked_at?->toIso8601String(),
         ];
 
         if ($includeDelegator) {

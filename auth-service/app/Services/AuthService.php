@@ -23,19 +23,22 @@ class AuthService
     protected AuditLogRepositoryInterface $auditLogRepo;
     protected InternalAuditService $internalAuditService;
     protected EmailNotificationServiceInterface $emailNotificationService;
+    protected PasswordPolicyService $policyService;
 
     public function __construct(
         UserRepositoryInterface $userRepo,
         SessionRepositoryInterface $sessionRepo,
         AuditLogRepositoryInterface $auditLogRepo,
         InternalAuditService $internalAuditService,
-        EmailNotificationServiceInterface $emailNotificationService
+        EmailNotificationServiceInterface $emailNotificationService,
+        PasswordPolicyService $policyService
     ) {
         $this->userRepo = $userRepo;
         $this->sessionRepo = $sessionRepo;
         $this->auditLogRepo = $auditLogRepo;
         $this->internalAuditService = $internalAuditService;
         $this->emailNotificationService = $emailNotificationService;
+        $this->policyService = $policyService;
     }
 
     public function attemptLogin(string $email, string $password, string $ip, string $userAgent): array
@@ -54,7 +57,7 @@ class AuthService
 
         $user = $this->userRepo->findByEmail($email, ['profile.role', 'profile.department', 'credentials']);
 
-        if (!$user || !Hash::check($password, $user->credentials->password_hash)) {
+        if (!$user || !$user->credentials || !Hash::check($password, $user->credentials->password_hash)) {
             RateLimiter::hit($throttleKey, 900); // 15 minutes lockout
 
             $this->auditLogRepo->log(
@@ -72,7 +75,46 @@ class AuthService
 
         RateLimiter::clear($throttleKey);
 
-        $shouldIssueTokens = (bool) $user->is_password_changed;
+        // Block accounts manually deactivated by an admin after initial activation.
+        if (!$user->is_active && $user->is_password_changed) {
+            $this->auditLogRepo->log(
+                $user->id,
+                'LOGIN_BLOCKED_INACTIVE',
+                'Inactive account attempted login: ' . $email,
+                $ip,
+                $userAgent
+            );
+
+            throw new HttpResponseException(
+                response()->json([
+                    'message' => 'Your account is inactive. Please contact an administrator.',
+                    'code' => 'ACCOUNT_INACTIVE',
+                ], 403)
+            );
+        }
+
+        $policy = $this->policyService->getPolicy();
+
+        if ($this->policyService->isTempPasswordExpired($user)) {
+            $this->auditLogRepo->log(
+                $user->id,
+                'TEMP_PASSWORD_EXPIRED',
+                'Expired temporary password login attempt: ' . $email,
+                $ip,
+                $userAgent
+            );
+
+            throw new HttpResponseException(
+                response()->json([
+                    'message' => "Your temporary password has expired after {$policy->temp_password_expiry_hours} hours. Please use Forgot Password or contact an administrator.",
+                    'code' => 'TEMP_PASSWORD_EXPIRED',
+                ], 403)
+            );
+        }
+
+        $isPasswordExpired = $this->policyService->isPasswordExpired($user);
+        $passwordChangeRequired = !$user->is_password_changed || $isPasswordExpired;
+        $shouldIssueTokens = !$passwordChangeRequired;
         $accessToken = null;
         $refreshTokenPlain = null;
         $sessionId = (string) Str::uuid();
@@ -121,7 +163,13 @@ class AuthService
             'access_token' => $accessToken,
             'refresh_token' => $refreshTokenPlain,
             'session_id' => $sessionId,
-            'password_change_required' => !$shouldIssueTokens,
+            'password_change_required' => $passwordChangeRequired,
+            'password_change_reason' => !$user->is_password_changed ? 'temporary_password' : ($isPasswordExpired ? 'password_expired' : null),
+            'password_change_expires_at' => $passwordChangeRequired && $policy->force_change_window_minutes > 0
+                ? now()->addMinutes($policy->force_change_window_minutes)->toIso8601String()
+                : null,
+            'force_change_window_minutes' => $policy->force_change_window_minutes,
+            'min_password_length' => $policy->min_length,
             'user' => $this->formatUserForFrontend($user),
             'user_model' => $user,
             'permissions' => $permissions
@@ -180,6 +228,7 @@ class AuthService
             'email' => $user->email,
             'is_active' => (bool) $user->is_active,
             'is_password_changed' => (bool) $user->is_password_changed,
+            'password_expired' => $this->policyService->isPasswordExpired($user),
             'profile' => $user->profile ? [
                 'first_name' => $user->profile->first_name,
                 'middle_name' => $user->profile->middle_name,
@@ -311,10 +360,13 @@ class AuthService
             ]);
         }
 
+        $this->policyService->assertPasswordNotReused($user, $password, 'password');
+
         DB::transaction(function () use ($user, $tokenRecord, $password) {
+            $newHash = Hash::make($password, ['rounds' => 12]);
             $updated = $this->userRepo->savePasswordCredentials(
                 $user->id,
-                Hash::make($password, ['rounds' => 12]),
+                $newHash,
                 false
             );
 
@@ -324,9 +376,16 @@ class AuthService
                 ]);
             }
 
-            $this->userRepo->update($user->id, [
+            $this->policyService->recordPasswordHistory($user->id, $newHash);
+
+            $updates = [
                 'is_password_changed' => true,
-            ]);
+            ];
+            if (!$user->is_active && !$user->is_password_changed) {
+                $updates['is_active'] = true;
+            }
+
+            $this->userRepo->update($user->id, $updates);
 
             $this->sessionRepo->usePasswordResetToken($tokenRecord->id);
             $this->sessionRepo->invalidateAllSessions($user->id);
@@ -437,9 +496,19 @@ class AuthService
         ];
     }
 
-    public function changePassword(User $user, string $currentPassword, string $newPassword, string $ip, string $userAgent): void
+    public function changePassword(User $user, string $currentPassword, string $newPassword, string $ip, string $userAgent, bool $issueSessionTokens = false): array
     {
-        $user->load('credentials');
+        $throttleKey = 'pwd_change:' . $user->id;
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+            throw new HttpResponseException(
+                response()->json([
+                    'message' => 'Too many failed password attempts. Please try again in ' . ceil($seconds / 60) . ' minutes.',
+                ], 429)
+            );
+        }
+
+        $user->load(['credentials', 'profile.role', 'profile.department', 'profile.branch']);
         if (!$user->credentials) {
             throw ValidationException::withMessages([
                 'current_password' => ['Password credentials are missing for this account.']
@@ -447,29 +516,54 @@ class AuthService
         }
 
         if (!Hash::check($currentPassword, $user->credentials->password_hash)) {
+            RateLimiter::hit($throttleKey, 900);
             throw ValidationException::withMessages([
                 'current_password' => ['The provided current password is incorrect.']
             ]);
         }
 
-        $updated = $this->userRepo->savePasswordCredentials(
-            $user->id,
-            Hash::make($newPassword),
-            false
-        );
+        RateLimiter::clear($throttleKey);
 
-        if (!$updated) {
-            throw ValidationException::withMessages([
-                'new_password' => ['Unable to update password credentials for this account.']
-            ]);
+        $isForcedChange = !$user->is_password_changed
+            || (bool) $user->credentials->must_change_password
+            || $this->policyService->isPasswordExpired($user);
+
+        $this->policyService->assertCooldownElapsed($user, $isForcedChange);
+        $this->policyService->assertPasswordNotReused($user, $newPassword, 'new_password');
+
+        DB::transaction(function () use ($user, $newPassword): void {
+            $newHash = Hash::make($newPassword);
+            $updated = $this->userRepo->savePasswordCredentials(
+                $user->id,
+                $newHash,
+                false
+            );
+
+            if (!$updated) {
+                throw ValidationException::withMessages([
+                    'new_password' => ['Unable to update password credentials for this account.']
+                ]);
+            }
+
+            $this->policyService->recordPasswordHistory($user->id, $newHash);
+
+            $updates = ['is_password_changed' => true];
+            if (!$user->is_active && !$user->is_password_changed) {
+                $updates['is_active'] = true;
+            }
+
+            $this->userRepo->update($user->id, $updates);
+        });
+
+        $user->refresh()->load(['profile.role', 'profile.department', 'profile.branch']);
+
+        $accessToken = null;
+        $refreshTokenPlain = null;
+        if ($issueSessionTokens || $isForcedChange) {
+            $accessToken = $user->createToken('auth_token')->accessToken;
+            $refreshTokenPlain = Str::random(128);
+            $this->sessionRepo->createRefreshToken($user->id, hash('sha256', $refreshTokenPlain), $ip, $userAgent);
         }
-
-        $updates = ['is_password_changed' => true];
-        if (!$user->is_active) {
-            $updates['is_active'] = true;
-        }
-
-        $this->userRepo->update($user->id, $updates);
 
         $this->auditLogRepo->log(
             $user->id,
@@ -501,5 +595,11 @@ class AuthService
             $user->id,
             'Your Password Was Changed'
         );
+
+        return [
+            'user' => $this->formatUserForFrontend($user),
+            'access_token' => $accessToken,
+            'refresh_token' => $refreshTokenPlain,
+        ];
     }
 }

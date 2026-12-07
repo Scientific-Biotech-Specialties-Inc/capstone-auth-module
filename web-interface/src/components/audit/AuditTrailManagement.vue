@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted, watch } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, watch } from 'vue'
 import { 
   Search, 
   RefreshCw, 
@@ -8,8 +8,11 @@ import {
   Clock 
 } from 'lucide-vue-next'
 import { dashboardService, type AuditLogEntry, type AuditLogParams } from '@/services/dashboardService'
+import { usePageLoad } from '@/composables/usePageLoad'
+import ErrorScreen from '@/components/common/ErrorScreen.vue'
+import PageLoadNotice from '@/components/common/PageLoadNotice.vue'
 
-const loading = ref(true)
+const { loading, error, blockingError, load } = usePageLoad()
 const logs = ref<AuditLogEntry[]>([])
 
 const pagination = reactive({
@@ -28,36 +31,30 @@ const filters = reactive({
   per_page: 15
 })
 
-let debounceTimer: any = null
+let debounceTimer: ReturnType<typeof setTimeout> | undefined
 
-const fetchLogs = async (page = 1) => {
-  loading.value = true
-  try {
-    const params: AuditLogParams = {
-      page,
-      per_page: filters.per_page,
-      search: filters.search || undefined,
-      action: filters.action || undefined,
-      date: filters.date || undefined
-    }
-
-    const res = await dashboardService.fetchAuditLogs(params)
-    if (res.data && res.data.data) {
-      logs.value = res.data.data
-      if (res.data.meta) {
-        Object.assign(pagination, res.data.meta)
-      }
-    }
-  } catch (err) {
-    console.error('Failed to fetch audit logs:', err)
-  } finally {
-    loading.value = false
+const fetchLogs = (page = 1) => {
+  const params: AuditLogParams = {
+    page,
+    per_page: filters.per_page,
+    search: filters.search || undefined,
+    action: filters.action || undefined,
+    date: filters.date || undefined,
   }
+
+  return load(() => dashboardService.fetchAuditLogs(params), ({ data }) => {
+    if (!Array.isArray(data?.data)) throw new Error('Audit records are missing')
+    logs.value = data.data
+    if (data.meta) {
+      Object.assign(pagination, data.meta)
+    }
+  })
 }
 
 onMounted(() => {
   fetchLogs()
 })
+onUnmounted(() => clearTimeout(debounceTimer))
 
 watch(() => filters.search, () => {
   clearTimeout(debounceTimer)
@@ -121,7 +118,8 @@ const formatActionTitle = (action: string) => {
 </script>
 
 <template>
-  <div class="space-y-6 animate-in fade-in duration-300">
+  <ErrorScreen v-if="blockingError" :status="blockingError.status" embedded />
+  <div v-else class="space-y-6 animate-in fade-in duration-300">
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
     <!-- STANDARD PAGE HEADER (Pattern B from DESIGN.md)                         -->
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
@@ -154,6 +152,8 @@ const formatActionTitle = (action: string) => {
         </button>
       </div>
     </div>
+
+    <PageLoadNotice v-if="error" message="Couldn’t load audit records. Showing the previous results." />
 
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
     <!-- FILTER TOOLBAR (ONE UI Spec)                                            -->

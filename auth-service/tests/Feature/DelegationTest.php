@@ -421,4 +421,46 @@ class DelegationTest extends TestCase
         [$sessionId] = $this->getSessionHeader($admin);
         return [$admin, $sessionId];
     }
+
+    public function test_admin_can_create_proxy_delegation_for_missing_manager(): void
+    {
+        [$admin, $sessionId] = $this->adminSession();
+        $managerRole = Role::where('name', 'Manager')->firstOrFail();
+        $delegate = $this->makeUser('acting.manager@example.com', 'Supervisor');
+
+        $response = $this->actingAs($admin, 'api')
+            ->withHeader('X-Session-ID', $sessionId)
+            ->postJson('/api/admin/delegations', [
+                'role_id' => $managerRole->id,
+                'delegate_user_id' => $delegate->id,
+                'start_date' => now()->toDateString(),
+                'end_date' => now()->addDays(7)->toDateString(),
+                'reason' => 'Department manager on medical leave',
+            ]);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('delegation_type', 'admin_proxy')
+            ->assertJsonPath('reason', 'Department manager on medical leave');
+
+        $holders = app(RoleResolutionService::class)->activeHoldersOf($managerRole->id);
+        $this->assertTrue($holders->pluck('id')->contains($delegate->id));
+    }
+
+    public function test_non_admin_cannot_create_admin_proxy_delegation(): void
+    {
+        $employee = $this->makeUser('regular.emp@example.com', 'Employee');
+        $delegate = $this->makeUser('acting.emp@example.com', 'Sales');
+        $managerRole = Role::where('name', 'Manager')->firstOrFail();
+        [$sessionId] = $this->getSessionHeader($employee);
+
+        $this->actingAs($employee, 'api')
+            ->withHeader('X-Session-ID', $sessionId)
+            ->postJson('/api/admin/delegations', [
+                'role_id' => $managerRole->id,
+                'delegate_user_id' => $delegate->id,
+                'start_date' => now()->toDateString(),
+                'end_date' => now()->addDays(7)->toDateString(),
+            ])
+            ->assertStatus(403);
+    }
 }

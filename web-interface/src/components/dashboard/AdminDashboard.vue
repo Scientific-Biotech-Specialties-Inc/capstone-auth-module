@@ -11,8 +11,11 @@ import {
   MapPin
 } from 'lucide-vue-next'
 import { dashboardService, type DashboardStats } from '@/services/dashboardService'
+import { usePageLoad } from '@/composables/usePageLoad'
+import ErrorScreen from '@/components/common/ErrorScreen.vue'
+import PageLoadNotice from '@/components/common/PageLoadNotice.vue'
 
-const loading = ref(true)
+const { loading, error, blockingError, load } = usePageLoad()
 const stats = ref<DashboardStats>({
   kpis: {
     total_users: 0,
@@ -25,19 +28,10 @@ const stats = ref<DashboardStats>({
   recent_audit_logs: [],
 })
 
-const fetchStats = async () => {
-  loading.value = true
-  try {
-    const res = await dashboardService.fetchDashboardStats()
-    if (res.data && res.data.data) {
-      stats.value = res.data.data
-    }
-  } catch (err) {
-    console.error('Failed to load dashboard statistics:', err)
-  } finally {
-    loading.value = false
-  }
-}
+const fetchStats = () => load(dashboardService.fetchDashboardStats, ({ data }) => {
+  if (!data?.data) throw new Error('Dashboard statistics are missing')
+  stats.value = data.data
+})
 
 onMounted(() => {
   fetchStats()
@@ -86,7 +80,8 @@ const formatActionTitle = (action: string) => {
 </script>
 
 <template>
-  <div class="space-y-8 animate-in fade-in duration-300">
+  <ErrorScreen v-if="blockingError" :status="blockingError.status" embedded />
+  <div v-else class="space-y-8 animate-in fade-in duration-300">
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
     <!-- STANDARD PAGE HEADER (Pattern B from DESIGN.md)                         -->
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
@@ -120,10 +115,20 @@ const formatActionTitle = (action: string) => {
       </div>
     </div>
 
+    <PageLoadNotice v-if="error" message="Couldn’t refresh dashboard statistics. Showing the last loaded data." />
+
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
     <!-- SUMMARY METRIC CARDS (Section VI.4 from DESIGN.md)                      -->
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 2xl:gap-6">
+    <div v-if="loading" role="status" class="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <span class="sr-only">Loading dashboard statistics</span>
+      <div v-for="card in 5" :key="card" aria-hidden="true" class="space-y-4 rounded-[14px] bg-white p-6 shadow-sm">
+        <div class="h-4 w-24 animate-pulse rounded-md bg-slate-100" />
+        <div class="h-8 w-16 animate-pulse rounded-md bg-slate-100" />
+        <div class="h-4 w-24 animate-pulse rounded-md bg-slate-100" />
+      </div>
+    </div>
+    <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
       <!-- CARD 1: TOTAL USERS -->
       <div class="bg-white p-4 2xl:p-6 rounded-[14px] border border-slate-200/80 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between min-w-0">
         <div class="flex items-start justify-between gap-2">
@@ -132,7 +137,7 @@ const formatActionTitle = (action: string) => {
               TOTAL USERS
             </span>
             <div class="text-3xl font-bold text-[#1E293B] mt-2 font-sans">
-              {{ loading ? '...' : stats.kpis.total_users }}
+              {{ stats.kpis.total_users }}
             </div>
           </div>
           <div class="w-11 h-11 rounded-full bg-[#252578]/10 flex items-center justify-center text-[#252578] shrink-0">
@@ -159,7 +164,7 @@ const formatActionTitle = (action: string) => {
               ACCESS ROLES
             </span>
             <div class="text-3xl font-bold text-[#1E293B] mt-2 font-sans">
-              {{ loading ? '...' : stats.kpis.total_roles }}
+              {{ stats.kpis.total_roles }}
             </div>
           </div>
           <div class="w-11 h-11 rounded-full bg-[#2E85D8]/10 flex items-center justify-center text-[#2E85D8] shrink-0">
@@ -186,7 +191,7 @@ const formatActionTitle = (action: string) => {
               DEPARTMENTS
             </span>
             <div class="text-3xl font-bold text-[#1E293B] mt-2 font-sans">
-              {{ loading ? '...' : stats.kpis.total_departments }}
+              {{ stats.kpis.total_departments }}
             </div>
           </div>
           <div class="w-11 h-11 rounded-full bg-emerald-500/10 flex items-center justify-center text-emerald-600 shrink-0">
@@ -213,7 +218,7 @@ const formatActionTitle = (action: string) => {
               TOTAL BRANCHES
             </span>
             <div class="text-3xl font-bold text-[#1E293B] mt-2 font-sans">
-              {{ loading ? '...' : stats.kpis.total_branches }}
+              {{ stats.kpis.total_branches }}
             </div>
           </div>
           <div class="w-11 h-11 rounded-full bg-violet-500/10 flex items-center justify-center text-violet-600 shrink-0">
@@ -240,7 +245,7 @@ const formatActionTitle = (action: string) => {
               PERMISSIONS
             </span>
             <div class="text-3xl font-bold text-[#1E293B] mt-2 font-sans">
-              {{ loading ? '...' : stats.kpis.total_permissions }}
+              {{ stats.kpis.total_permissions }}
             </div>
           </div>
           <div class="w-11 h-11 rounded-full bg-amber-500/10 flex items-center justify-center text-amber-600 shrink-0">

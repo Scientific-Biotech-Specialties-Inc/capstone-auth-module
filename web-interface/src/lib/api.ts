@@ -20,7 +20,8 @@ api.interceptors.request.use((config) => {
   const methodsWithBody = ['post', 'put', 'patch']
   const skipEncryptionUrls = ['/api/login', '/api/refresh']
   const shouldSkipEncryption = skipEncryptionUrls.some(url => config.url?.includes(url))
-  if (config.method && methodsWithBody.includes(config.method.toLowerCase()) && config.data && !shouldSkipEncryption) {
+  if (config.method && methodsWithBody.includes(config.method.toLowerCase()) && config.data
+    && !shouldSkipEncryption && !config.headers.has('X-Encrypted')) {
     try {
       config.data = encryptPayload(config.data)
       config.headers['X-Encrypted'] = 'true'
@@ -34,12 +35,24 @@ api.interceptors.request.use((config) => {
 })
 
 // Track whether a refresh is already in-flight to avoid parallel refresh calls
-let isRefreshing = false
-let pendingRequests: Array<(token: string) => void> = []
+let refreshPromise: Promise<void> | null = null
 
 function clearAuthAndRedirect() {
   clearClientAuthState()
   window.location.href = '/login?message=' + encodeURIComponent('Your session has expired. Please log in again.')
+}
+
+async function refreshSession() {
+  try {
+    // Refresh uses cookies and a plain request so it cannot re-enter the interceptor.
+    await axios.post('/api/refresh', {}, { withCredentials: true })
+  } catch (error) {
+    const status = axios.isAxiosError(error) ? error.response?.status : undefined
+    if (status === 401 || status === 403) clearAuthAndRedirect()
+    throw error
+  } finally {
+    refreshPromise = null
+  }
 }
 
 // Global response interceptor: try token refresh before logging the user out
@@ -52,6 +65,7 @@ api.interceptors.response.use(
     // and haven't already been retried once.
     if (
       error.response?.status === 401 &&
+      originalRequest &&
       !originalRequest._retried &&
       !originalRequest.url?.includes('/api/refresh') &&
       !originalRequest.url?.includes('/api/login') &&
@@ -59,35 +73,9 @@ api.interceptors.response.use(
     ) {
       originalRequest._retried = true
 
-      if (isRefreshing) {
-        // Queue this request until the refresh completes
-        return new Promise((resolve) => {
-          pendingRequests.push((newToken: string) => {
-            originalRequest.headers.Authorization = `Bearer ${newToken}`
-            resolve(api(originalRequest))
-          })
-        })
-      }
-
-      isRefreshing = true
-
-      try {
-        // Use a plain axios call (not `api`) to avoid the encryption interceptor
-        await axios.post('/api/refresh', {}, { withCredentials: true })
-
-        // Flush all queued requests
-        pendingRequests.forEach((cb) => cb('')) // token not needed manually anymore
-        pendingRequests = []
-
-        // Retry the original request
-        return api(originalRequest)
-      } catch {
-        // Refresh failed — the session is truly expired; send user to login
-        pendingRequests = []
-        clearAuthAndRedirect()
-      } finally {
-        isRefreshing = false
-      }
+      refreshPromise ??= refreshSession()
+      await refreshPromise
+      return api(originalRequest)
     }
 
     return Promise.reject(error)

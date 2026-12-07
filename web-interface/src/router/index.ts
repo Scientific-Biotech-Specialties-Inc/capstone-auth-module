@@ -1,11 +1,13 @@
 import { createRouter, createWebHistory } from "vue-router";
 import LandingPage from "../views/LandingPage.vue";
 import LoginView from "../views/auth/LoginView.vue";
+import ErrorScreen from "@/components/common/ErrorScreen.vue";
 import { clearClientAuthState, isAuthenticatedClientSide } from "@/utils/authState";
-import { canAccessAdmin } from "@/utils/role";
+import { canAccessAdmin, isSuperAdmin } from "@/utils/role";
 import { useAuth } from "@/composables/useAuth";
 import type { FetchCurrentUserResult } from "@/composables/useAuth";
 import { toast } from "@/composables/useToast";
+import { finishNavigation, isReturnableRoute, markFailedView, pageError, PageLoadError } from "./errorRecovery";
 
 const routes = [
   {
@@ -105,12 +107,19 @@ const routes = [
           import("../components/audit/AuditTrailManagement.vue"),
       },
       {
-        path: "notifications",
-        name: "admin-notifications",
+        path: "password-policy",
+        name: "admin-password-policy",
+        meta: { requiresSuperAdmin: true },
         component: () =>
-          import("../components/notifications/NotificationsPage.vue"),
+          import("../components/settings/PasswordPolicyManagement.vue"),
       },
     ],
+  },
+  {
+    path: "/:pathMatch(.*)*",
+    name: "not-found",
+    component: ErrorScreen,
+    props: { status: 404 },
   },
 ];
 
@@ -142,6 +151,12 @@ function isEmptyUser(user: unknown): boolean {
 }
 
 router.beforeEach(async (to, _from, next) => {
+  // Keep the public recovery destination reachable during a portal outage.
+  if (to.name === "landing" && pageError.value) {
+    next();
+    return;
+  }
+
   const userStr = localStorage.getItem("user");
   let user: unknown = null;
   if (userStr) {
@@ -155,6 +170,7 @@ router.beforeEach(async (to, _from, next) => {
 
   const requiresAuth = to.matched.some((record) => record.meta.requiresAuth);
   const requiresAdmin = to.matched.some((record) => record.meta.requiresAdmin);
+  const requiresSuperAdmin = to.matched.some((record) => record.meta.requiresSuperAdmin);
 
   const guestOnlyRoutes = [
     "landing",
@@ -195,15 +211,23 @@ router.beforeEach(async (to, _from, next) => {
   // local snapshot was empty (e.g. navigating straight to /home).
   if (isAuthenticated && hydration) {
     if (hydration.passwordChangeRequired) {
-      next({ name: "force-change-password" });
+      if (to.name === "force-change-password") {
+        next();
+      } else {
+        next({ name: "force-change-password" });
+      }
       return;
     }
 
     if (hydration.sessionExpired) {
-      // The api interceptor already redirected to "/" after a failed refresh;
+      // The api interceptor already redirected to "/login" after a failed refresh;
       // do not fire deny logic on the same tick.
       next();
       return;
+    }
+
+    if (!hydration.success) {
+      throw new PageLoadError(hydration.status);
     }
   }
 
@@ -212,7 +236,8 @@ router.beforeEach(async (to, _from, next) => {
   if (
     isAuthenticated &&
     user &&
-    (user as Record<string, unknown>).is_password_changed === false &&
+    ((user as Record<string, unknown>).is_password_changed === false ||
+      (user as Record<string, unknown>).password_expired === true) &&
     to.name !== "force-change-password" &&
     to.name !== "logout"
   ) {
@@ -222,37 +247,17 @@ router.beforeEach(async (to, _from, next) => {
 
   // Admin gate (IT Admin or Super Admin).
   if (requiresAdmin && !canAccessAdmin(user)) {
-    if (hydration) {
-      if (hydration.success) {
-        // Hydrated, but the backend says this user is neither an IT Admin nor Super Admin.
-        toast.error(
-          "Access Denied: Only IT Admin or Super Admin can access the authentication module interface.",
-        );
-        clearClientAuthState();
-        next({ name: "login" });
-        return;
-      }
-
-      // Network/other failure — fall back to the snapshot. Backend
-      // can:manage-users remains the real authorization boundary.
-      if (canAccessAdmin(user)) {
-        next();
-        return;
-      }
-      toast.error(
-        "Access Denied: Only IT Admin or Super Admin can access the authentication module interface.",
-      );
-      clearClientAuthState();
-      next({ name: "login" });
-      return;
-    }
-
-    // Defensive: requiresAdmin without hydration performed (should not happen).
     toast.error(
       "Access Denied: Only IT Admin or Super Admin can access the authentication module interface.",
     );
     clearClientAuthState();
     next({ name: "login" });
+    return;
+  }
+
+  if (requiresSuperAdmin && !isSuperAdmin(user)) {
+    toast.error("Access Denied: Only Super Admin can manage password policy settings.");
+    next({ name: "admin-dashboard" });
     return;
   }
 
@@ -273,11 +278,28 @@ const TITLE_MAP: Record<string, string> = {
   'admin-role-management': 'Role Management',
   'admin-permission-management': 'Permission Management',
   'admin-department-management': 'Department Management',
+  'admin-password-policy': 'Password Policy',
+  'not-found': 'Page not found',
 };
 
-router.afterEach((to) => {
+router.afterEach((to, from, failure) => {
+  if (failure) return;
+  finishNavigation(to, from);
   const pageName = (to.name && TITLE_MAP[String(to.name)]) || 'Auth Portal';
   document.title = `${pageName} – SBSI`;
+});
+
+router.onError((error, to, from) => {
+  if (from !== router.currentRoute.value) return;
+
+  console.error("Auth Portal navigation failed:", error);
+  markFailedView(to.fullPath);
+  pageError.value = {
+    status: error instanceof PageLoadError ? error.status : undefined,
+    restoreCurrentView: isReturnableRoute(from)
+      && from.fullPath !== to.fullPath
+      && (!pageError.value || pageError.value.restoreCurrentView),
+  };
 });
 
 export default router;

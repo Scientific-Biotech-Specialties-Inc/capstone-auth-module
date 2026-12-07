@@ -98,12 +98,36 @@ class PasswordActivationTest extends TestCase
 
         $response = $this->changePassword($user, 'TempPass123!', 'NewSecurePass456@');
 
-        $response->assertStatus(200);
+        $response->assertStatus(200)
+            ->assertCookie('access_token')
+            ->assertCookie('refresh_token')
+            ->assertJsonPath('user.is_active', true)
+            ->assertJsonPath('user.is_password_changed', true);
+
         $user->refresh();
         $this->assertTrue((bool) $user->is_active);
         $this->assertTrue((bool) $user->is_password_changed);
         $freshHash = DB::table('user_credentials')->where('user_id', $user->id)->value('password_hash');
         $this->assertTrue(Hash::check('NewSecurePass456@', (string) $freshHash));
+
+        // Verify subsequent login & /api/user do not kick the user out
+        $loginResponse = $this->postJson('/api/login', [
+            'email' => $user->email,
+            'password' => 'NewSecurePass456@',
+        ]);
+        $loginResponse->assertStatus(200)
+            ->assertJson(['password_change_required' => false])
+            ->assertCookie('access_token');
+
+        $token = $loginResponse->getCookie('access_token', false)->getValue();
+        $sessionId = $loginResponse->getCookie('session_id', false)->getValue();
+
+        $this->withHeaders([
+            'Authorization' => 'Bearer ' . $token,
+            'X-Session-ID' => $sessionId,
+        ])->getJson('/api/user')
+            ->assertStatus(200)
+            ->assertJsonPath('user.is_active', true);
     }
 
     public function test_change_password_still_rejects_wrong_current_password()
@@ -114,5 +138,55 @@ class PasswordActivationTest extends TestCase
 
         $response->assertStatus(422);
         $this->assertFalse((bool) $user->refresh()->is_active);
+    }
+
+    public function test_expired_temporary_password_blocks_login(): void
+    {
+        $user = $this->makeInactiveUser();
+        DB::table('user_credentials')
+            ->where('user_id', $user->id)
+            ->update(['password_changed_at' => now()->subHours(49)]);
+
+        $response = $this->postJson('/api/login', [
+            'email' => $user->email,
+            'password' => 'TempPass123!',
+        ]);
+
+        $response->assertStatus(403)
+            ->assertJson(['code' => 'TEMP_PASSWORD_EXPIRED']);
+    }
+
+    public function test_expired_force_change_window_rejects_session_only_change(): void
+    {
+        $user = $this->makeInactiveUser();
+        DB::table('user_sessions')
+            ->where('session_id', $user->sessionId)
+            ->update(['created_at' => now()->subMinutes(16)]);
+
+        $key = $this->getJson('/api/encryption-key')->assertOk()->json();
+
+        $response = $this->withHeaders([
+            'X-Session-ID' => $user->sessionId,
+            'X-Key-Id' => $key['key_id'],
+        ])->postJson('/api/me/password', [
+            'current_password' => $this->rsaSeal('TempPass123!', $key['public_key']),
+            'new_password' => $this->rsaSeal('NewSecurePass456@', $key['public_key']),
+            'new_password_confirmation' => $this->rsaSeal('NewSecurePass456@', $key['public_key']),
+        ]);
+
+        $response->assertStatus(401)
+            ->assertJson(['code' => 'PASSWORD_CHANGE_WINDOW_EXPIRED']);
+    }
+
+    public function test_admin_deactivated_user_is_blocked_at_login(): void
+    {
+        $user = $this->makeInactiveUser();
+        $user->update(['is_password_changed' => true, 'is_active' => false]);
+
+        $this->postJson('/api/login', [
+            'email' => $user->email,
+            'password' => 'TempPass123!',
+        ])->assertStatus(403)
+            ->assertJson(['code' => 'ACCOUNT_INACTIVE']);
     }
 }

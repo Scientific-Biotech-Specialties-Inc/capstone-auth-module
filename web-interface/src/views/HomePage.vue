@@ -210,8 +210,16 @@ const userInitials = computed(() => {
 onMounted(async () => {
   try {
     const result = await fetchCurrentUser()
-    if (result.success) {
+    if (result.passwordChangeRequired) {
+      router.push('/force-change-password')
+      return
+    }
+    if (result.success && result.user) {
       user.value = result.user
+      const record = result.user as Record<string, unknown>
+      if (record.is_password_changed === false || record.password_expired === true) {
+        router.push('/force-change-password')
+      }
     }
   } finally {
     // fetchCurrentUser handles errors internally; this guards the await.

@@ -3,32 +3,39 @@
 namespace App\Services;
 
 use App\Contracts\EmailNotificationServiceInterface;
+use App\Models\Branch;
 use App\Models\User;
-use App\Models\Role;
-use App\Models\Department;
-use App\Repositories\Contracts\UserRepositoryInterface;
-use App\Repositories\Contracts\SessionRepositoryInterface;
 use App\Repositories\Contracts\AuditLogRepositoryInterface;
-use App\Repositories\Contracts\RoleRepositoryInterface;
 use App\Repositories\Contracts\DepartmentRepositoryInterface;
+use App\Repositories\Contracts\RoleRepositoryInterface;
+use App\Repositories\Contracts\SessionRepositoryInterface;
+use App\Repositories\Contracts\UserRepositoryInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use Illuminate\Http\Exceptions\HttpResponseException;
 
 class UserService
 {
     protected UserRepositoryInterface $userRepo;
+
     protected SessionRepositoryInterface $sessionRepo;
+
     protected AuditLogRepositoryInterface $auditLogRepo;
+
     protected RoleRepositoryInterface $roleRepo;
+
     protected DepartmentRepositoryInterface $departmentRepo;
+
     protected InternalAuditService $internalAuditService;
+
     protected EmailNotificationServiceInterface $emailNotificationService;
+
     protected PasswordPolicyService $policyService;
 
     public function __construct(
@@ -75,29 +82,30 @@ class UserService
     public function getUserById(int $id): User
     {
         $user = $this->userRepo->findById($id, ['profile.role', 'profile.department', 'profile.branch']);
-        if (!$user) {
-            throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(User::class, $id);
+        if (! $user) {
+            throw (new ModelNotFoundException)->setModel(User::class, $id);
         }
+
         return $user;
     }
 
     public function createUser(array $validated, ?User $actor, string $ip, string $userAgent): User
     {
         // Resolve role_name -> role_id
-        if (empty($validated['role_id']) && !empty($validated['role_name'])) {
+        if (empty($validated['role_id']) && ! empty($validated['role_name'])) {
             $role = $this->roleRepo->findByName($validated['role_name']);
             $validated['role_id'] = $role?->id;
         }
 
         // Resolve department_name -> department_id
-        if (empty($validated['department_id']) && !empty($validated['department_name'])) {
+        if (empty($validated['department_id']) && ! empty($validated['department_name'])) {
             $dept = $this->departmentRepo->findByName($validated['department_name']);
             $validated['department_id'] = $dept?->id;
         }
 
         // Resolve branch_name -> branch_id
-        if (empty($validated['branch_id']) && !empty($validated['branch_name'])) {
-            $branch = \App\Models\Branch::where('name', $validated['branch_name'])->first();
+        if (empty($validated['branch_id']) && ! empty($validated['branch_name'])) {
+            $branch = Branch::where('name', $validated['branch_name'])->first();
             $validated['branch_id'] = $branch?->id;
         }
 
@@ -112,7 +120,7 @@ class UserService
 
         $isITAdmin = in_array($actorRole, ['IT Admin', 'Super Admin']);
 
-        if (!$isITAdmin) {
+        if (! $isITAdmin) {
             if ($actorDept === 'Sales & Marketing' && $actorRole === 'Admin') {
                 $financeDept = $this->departmentRepo->findByName('Sales & Marketing');
                 if ($financeDept && $validated['department_id'] != $financeDept->id) {
@@ -123,7 +131,7 @@ class UserService
 
                 $allowedRoleNames = ['Manager', 'Employee'];
                 $assignedRole = $this->roleRepo->findById($validated['role_id']);
-                if (!$assignedRole || !in_array($assignedRole->name, $allowedRoleNames)) {
+                if (! $assignedRole || ! in_array($assignedRole->name, $allowedRoleNames)) {
                     throw new HttpResponseException(
                         response()->json(['message' => 'You are only authorized to assign Manager or Employee roles.'], 403)
                     );
@@ -162,7 +170,7 @@ class UserService
             $this->auditLogRepo->log(
                 $actor ? $actor->id : null,
                 'ACCOUNT_CREATED',
-                'Admin created account for ' . $user->email,
+                'Admin created account for '.$user->email,
                 $ip,
                 $userAgent
             );
@@ -197,17 +205,17 @@ class UserService
                         'first_name' => $validated['first_name'],
                         'temporary_password' => $tempPassword,
                         'expiry_hours' => $policy->temp_password_expiry_hours,
-                        'login_url' => rtrim((string) config('app.frontend_url', 'http://localhost:5173'), '/') . '/login',
+                        'login_url' => rtrim((string) config('app.frontend_url', 'http://localhost:5173'), '/').'/login',
                         'app_name' => config('app.name'),
                     ],
                     $user->id,
-                    'Welcome to ' . config('app.name')
+                    'Welcome to '.config('app.name')
                 );
             } catch (\Exception $e) {
                 Log::warning('Failed to queue welcome email after user creation', [
-                    'user_id'   => $user->id,
-                    'email'     => $user->email,
-                    'error'     => $e->getMessage(),
+                    'user_id' => $user->id,
+                    'email' => $user->email,
+                    'error' => $e->getMessage(),
                 ]);
             }
 
@@ -223,15 +231,15 @@ class UserService
 
     public function toggleUserStatus(int $userId, string $adminPassword, User $admin, string $ip, string $userAgent): User
     {
-        if (!Hash::check($adminPassword, $admin->credentials->password_hash)) {
+        if (! Hash::check($adminPassword, $admin->credentials->password_hash)) {
             throw ValidationException::withMessages([
-                'password' => ['The provided password is incorrect.']
+                'password' => ['The provided password is incorrect.'],
             ]);
         }
 
         $user = $this->userRepo->findById($userId);
-        if (!$user) {
-            throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(User::class, $userId);
+        if (! $user) {
+            throw (new ModelNotFoundException)->setModel(User::class, $userId);
         }
 
         if ($user->id === $admin->id) {
@@ -240,23 +248,25 @@ class UserService
             );
         }
 
-        $newStatus = !$user->is_active;
+        $newStatus = ! $user->is_active;
 
         try {
             DB::beginTransaction();
 
             $this->userRepo->updateStatus($user->id, $newStatus);
 
-            if (!$newStatus) {
-                // Deactivating: revoke sessions and refresh tokens
+            if (! $newStatus) {
+                // Deactivating: revoke active sessions, refresh tokens, and Passport access tokens
                 $this->sessionRepo->invalidateAllSessions($user->id);
                 $this->sessionRepo->revokeAllRefreshTokens($user->id);
+                $user->tokens()->where('revoked', false)->update(['revoked' => true]);
+                Cache::forget("user_permissions:{$user->id}");
             }
 
             $this->auditLogRepo->log(
                 $admin->id,
                 $newStatus ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
-                ($newStatus ? 'Admin activated account for ' : 'Admin deactivated account for ') . $user->email,
+                ($newStatus ? 'Admin activated account for ' : 'Admin deactivated account for ').$user->email,
                 $ip,
                 $userAgent
             );
@@ -271,7 +281,7 @@ class UserService
 
             DB::commit();
 
-            return $user->load(['profile.role', 'profile.department']);
+            return $user->refresh()->load(['profile.role', 'profile.department']);
         } catch (\Exception $e) {
             DB::rollBack();
             throw new HttpResponseException(
@@ -284,14 +294,14 @@ class UserService
     {
         $randomCount = max(8, $minLength - 4);
 
-        return Str::random($randomCount) . 'Aa1!';
+        return Str::random($randomCount).'Aa1!';
     }
 
     public function updateProfile(User $user, array $validatedData, string $ip, string $userAgent): array
     {
         if (isset($validatedData['email']) && $validatedData['email'] !== $user->email) {
             $this->userRepo->update($user->id, [
-                'email' => $validatedData['email']
+                'email' => $validatedData['email'],
             ]);
             $user->email = $validatedData['email'];
         }
@@ -308,7 +318,7 @@ class UserService
         $this->auditLogRepo->log(
             $user->id,
             'PROFILE_UPDATED',
-            'User updated profile: ' . $user->email,
+            'User updated profile: '.$user->email,
             $ip,
             $userAgent
         );
@@ -338,5 +348,4 @@ class UserService
             'phone' => $user->profile->phone ?? '',
         ];
     }
-
 }

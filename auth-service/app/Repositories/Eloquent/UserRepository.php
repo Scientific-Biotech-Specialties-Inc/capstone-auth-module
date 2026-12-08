@@ -7,7 +7,6 @@ use App\Models\UserCredential;
 use App\Models\UserProfile;
 use App\Repositories\Contracts\UserRepositoryInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
-use Illuminate\Support\Facades\DB;
 
 class UserRepository implements UserRepositoryInterface
 {
@@ -29,12 +28,16 @@ class UserRepository implements UserRepositoryInterface
     public function update(int $id, array $data): bool
     {
         $user = User::findOrFail($id);
+
         return $user->update($data);
     }
 
     public function updateStatus(int $userId, bool $isActive): bool
     {
-        return User::where('id', $userId)->update(['is_active' => $isActive]) > 0;
+        return User::where('id', $userId)->update([
+            'is_active' => $isActive,
+            'deactivated_at' => $isActive ? null : now(),
+        ]) > 0;
     }
 
     public function savePasswordCredentials(int $userId, string $passwordHash, bool $mustChangePassword = false): bool
@@ -74,9 +77,10 @@ class UserRepository implements UserRepositoryInterface
     public function getUserPermissions(int $userId): array
     {
         $user = User::with('profile.role.permissions')->find($userId);
-        if (!$user || !$user->profile || !$user->profile->role) {
+        if (! $user || ! $user->profile || ! $user->profile->role) {
             return [];
         }
+
         return $user->profile->role->permissions->pluck('slug')->toArray();
     }
 
@@ -84,26 +88,26 @@ class UserRepository implements UserRepositoryInterface
     {
         $query = User::with(['profile.role', 'profile.department', 'profile.branch']);
 
-        if (!empty($filters['search'])) {
+        if (! empty($filters['search'])) {
             $search = $filters['search'];
             $query->where(function ($q) use ($search) {
                 $q->where('email', 'like', "%{$search}%")
-                  ->orWhereHas('profile', function ($pq) use ($search) {
-                      $pq->where('first_name', 'like', "%{$search}%")
-                         ->orWhere('last_name', 'like', "%{$search}%");
-                  });
+                    ->orWhereHas('profile', function ($pq) use ($search) {
+                        $pq->where('first_name', 'like', "%{$search}%")
+                            ->orWhere('last_name', 'like', "%{$search}%");
+                    });
             });
         }
 
-        if (!empty($filters['role_id'])) {
+        if (! empty($filters['role_id'])) {
             $query->filterByRole($filters['role_id']);
         }
 
-        if (!empty($filters['department_id'])) {
+        if (! empty($filters['department_id'])) {
             $query->filterByDepartment($filters['department_id']);
         }
 
-        if (!empty($filters['branch_id'])) {
+        if (! empty($filters['branch_id'])) {
             $query->whereHas('profile', function ($q) use ($filters) {
                 $q->where('branch_id', $filters['branch_id']);
             });
@@ -114,7 +118,7 @@ class UserRepository implements UserRepositoryInterface
         }
 
         if (isset($filters['department_limit_id'])) {
-            $query->whereHas('profile', function($q) use ($filters) {
+            $query->whereHas('profile', function ($q) use ($filters) {
                 $q->where('department_id', $filters['department_limit_id']);
             });
         } elseif (isset($filters['force_empty']) && $filters['force_empty'] === true) {

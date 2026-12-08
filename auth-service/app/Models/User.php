@@ -10,12 +10,12 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
-#[Fillable(['email', 'is_active', 'email_verified', 'is_password_changed'])]
+#[Fillable(['email', 'is_active', 'deactivated_at', 'email_verified', 'is_password_changed'])]
 #[Hidden(['remember_token', 'credentials'])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, Notifiable, \Laravel\Passport\HasApiTokens;
+    use HasFactory, \Laravel\Passport\HasApiTokens, Notifiable;
 
     public function emailVerificationTokens()
     {
@@ -41,11 +41,21 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
+            'deactivated_at' => 'datetime',
             'email_verified' => 'boolean',
             'is_active' => 'boolean',
             'password' => 'hashed',
             'is_password_changed' => 'boolean',
         ];
+    }
+
+    /**
+     * Distinguish admin-deactivated accounts from newly provisioned accounts
+     * awaiting their first temporary-password change.
+     */
+    public function isDeactivated(): bool
+    {
+        return ! $this->is_active && ($this->deactivated_at !== null || $this->is_password_changed);
     }
 
     public function profile()

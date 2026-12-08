@@ -14,10 +14,13 @@ import {
   ChevronDown, 
   History,
   MapPin,
-  LockKeyhole
+  LockKeyhole,
+  X,
+  ArrowRight
 } from 'lucide-vue-next'
 import sidebarLogo from '@/assets/logo.png'
 import { useAuth } from '@/composables/useAuth'
+import { useNotifications, formatRelativeTime, type NotificationAlert } from '@/composables/useNotifications'
 import { isSuperAdmin } from '@/utils/role'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import IncidentDetailsModal from '@/components/notifications/IncidentDetailsModal.vue'

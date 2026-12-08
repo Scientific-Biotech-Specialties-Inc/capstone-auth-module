@@ -123,5 +123,9 @@ test('an expired session with a failed refresh still redirects to login', async 
 
   await expect(page).toHaveURL(/\/login(?:\?|$)/)
   await expect(page.getByRole('heading', { name: 'Welcome Back!' })).toBeVisible()
+  await expect(
+    page.locator('[role="alert"]').filter({ hasText: 'Your session has expired. Please log in again.' }).first(),
+  ).toBeVisible()
+  await expect(page.locator('[role="status"]')).toHaveCount(0)
   expect(await page.evaluate(() => localStorage.getItem('user'))).toBeNull()
 })

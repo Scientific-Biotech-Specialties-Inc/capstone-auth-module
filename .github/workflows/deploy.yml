@@ -78,7 +78,9 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: ./web-interface
-          file: ./web-interface/Dockerfile
+          file: ./web-interface/Dockerfile.prod
+          build-args: |
+            VITE_INTERNAL_ENCRYPTION_KEY=${{ secrets.VITE_INTERNAL_ENCRYPTION_KEY }}
           push: true
           tags: |
             ${{ env.REGISTRY_ORG }}/auth-web:${{ env.IMAGE_TAG }}

@@ -29,4 +29,14 @@ class AdminPolicy
 
         return $hasPermission;
     }
+
+    /**
+     * Only Super Admin may view or modify global password policy settings.
+     */
+    public function managePasswordPolicy(User $user): bool
+    {
+        $user->loadMissing('profile.role');
+
+        return $user->profile?->role?->name === 'Super Admin';
+    }
 }

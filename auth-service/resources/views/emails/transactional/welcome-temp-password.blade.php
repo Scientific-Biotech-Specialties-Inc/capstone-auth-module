@@ -38,5 +38,5 @@
 @endsection
 
 @section('security_note')
-    For your security, you will be required to change this temporary password immediately after your first login.
+    For your security, this temporary password expires in <strong>{{ $expiry_hours ?? 48 }} hours</strong> if unused, and you will be required to change it immediately after your first login.
 @endsection

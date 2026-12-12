@@ -35,14 +35,32 @@ export function useAuth() {
           ? candidate
           : null
 
+      if (user && (user as Record<string, unknown>).is_active === false && (user as Record<string, unknown>).is_password_changed !== false) {
+        clearClientAuthState()
+        loginGeneralError.value = 'Your account has been deactivated. Please contact your administrator.'
+        return { success: false, user: null }
+      }
+
       if (user) {
         localStorage.setItem('user', JSON.stringify(user))
       } else {
         localStorage.removeItem('user')
       }
 
+      if (data?.password_change_required) {
+        sessionStorage.setItem('password_change_context', JSON.stringify({
+          reason: data.password_change_reason || 'temporary_password',
+          expiresAt: data.password_change_expires_at || null,
+          windowMinutes: data.force_change_window_minutes || 15,
+          minLength: data.min_password_length || 12,
+        }))
+      } else {
+        sessionStorage.removeItem('password_change_context')
+      }
+
       return { success: true, user }
     } catch (error: any) {
+      clearClientAuthState()
       if (error.response) {
         if (error.response.status === 422) {
           loginErrors.value = error.response.data.errors || {}
@@ -105,13 +123,29 @@ export function useAuth() {
         localStorage.removeItem('user')
       }
 
+      if (data?.password_change_required) {
+        sessionStorage.setItem('password_change_context', JSON.stringify({
+          reason: data.password_change_reason || 'temporary_password',
+          expiresAt: data.password_change_expires_at || null,
+          windowMinutes: data.force_change_window_minutes || 15,
+          minLength: data.min_password_length || 12,
+        }))
+      } else {
+        sessionStorage.removeItem('password_change_context')
+      }
+
       return { success: true, user }
     } catch (error: any) {
+      const code = error.response?.data?.code
+
       if (error.response?.status === 403) {
-        const code = error.response?.data?.code
         if (code === 'PASSWORD_CHANGE_REQUIRED') {
           // Authenticated but must change password first — do NOT clear state.
           return { success: false, user: null, passwordChangeRequired: true }
+        }
+        if (code === 'ACCOUNT_INACTIVE') {
+          clearClientAuthState()
+          return { success: false, user: null, sessionExpired: true }
         }
       }
 
@@ -238,17 +272,24 @@ export function useAuth() {
     try {
       const response = await authService.changePassword(payload)
       changePasswordSuccess.value = true
-      
-      // Update local storage user flag
-      const userStr = localStorage.getItem('user')
-      if (userStr && userStr !== 'undefined') {
-        try {
-          const user = JSON.parse(userStr)
-          user.is_password_changed = true
-          user.is_active = true
-          localStorage.setItem('user', JSON.stringify(user))
-        } catch {
-          // Corrupt snapshot — ignore, server is source of truth.
+      sessionStorage.removeItem('password_change_context')
+
+      const serverUser = response.data?.user
+      if (serverUser && typeof serverUser === 'object') {
+        localStorage.setItem('user', JSON.stringify(serverUser))
+      } else {
+        // Fallback if an older response omits user payload
+        const userStr = localStorage.getItem('user')
+        if (userStr && userStr !== 'undefined') {
+          try {
+            const user = JSON.parse(userStr)
+            user.is_password_changed = true
+            user.password_expired = false
+            user.is_active = true
+            localStorage.setItem('user', JSON.stringify(user))
+          } catch {
+            // Corrupt snapshot — ignore, server is source of truth.
+          }
         }
       }
 
@@ -259,6 +300,14 @@ export function useAuth() {
     } catch (error: any) {
       if (error.response?.status === 422) {
         changePasswordErrors.value = error.response.data.errors
+      } else if (error.response?.status === 401 && error.response?.data?.code === 'PASSWORD_CHANGE_WINDOW_EXPIRED') {
+        clearClientAuthState()
+        changePasswordGeneralError.value = error.response.data.message
+        return {
+          success: false,
+          windowExpired: true,
+          message: error.response.data.message,
+        }
       } else {
         changePasswordGeneralError.value = error.response?.data?.message || 'Failed to change password.'
       }

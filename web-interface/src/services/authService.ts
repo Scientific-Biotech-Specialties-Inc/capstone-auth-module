@@ -3,7 +3,7 @@
 // No reactive state — that responsibility belongs to the useAuth composable.
 
 import api from '@/lib/api'
-import type { LoginCredentials, ResetPasswordPayload } from '@/types'
+import type { LoginCredentials, PasswordPolicy, ResetPasswordPayload } from '@/types'
 import { fetchEncryptionKey, encryptPayload } from '@/utils/rsa'
 
 export const authService = {
@@ -82,5 +82,17 @@ export const authService = {
         'X-Key-Id': key_id
       }
     })
+  },
+
+  getPasswordPolicy() {
+    return api.get<{ policy: PasswordPolicy }>('/api/password-policy')
+  },
+
+  getAdminPasswordPolicy() {
+    return api.get<{ policy: PasswordPolicy }>('/api/admin/password-policy')
+  },
+
+  updateAdminPasswordPolicy(payload: Omit<PasswordPolicy, 'updated_at' | 'updated_by'>) {
+    return api.put<{ message: string; policy: PasswordPolicy }>('/api/admin/password-policy', payload)
   },
 }

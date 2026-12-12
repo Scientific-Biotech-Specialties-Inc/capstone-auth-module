@@ -11,16 +11,21 @@ vi.mock('../encryption', () => ({
   encryptPayload: vi.fn(() => 'encrypted payload'),
 }))
 
-function httpError(status: number, config?: InternalAxiosRequestConfig) {
+function httpError(status: number, config?: InternalAxiosRequestConfig, data?: unknown) {
   const error = new AxiosError('Request failed', undefined, config)
-  error.response = { status } as AxiosError['response']
+  error.response = { status, data } as AxiosError['response']
   return error
 }
 
 const originalAdapter = api.defaults.adapter
+const originalLocation = window.location
 
 afterEach(() => {
   api.defaults.adapter = originalAdapter
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: originalLocation,
+  })
   vi.restoreAllMocks()
 })
 
@@ -59,5 +64,48 @@ describe('session refresh', () => {
       status: 200,
     })
     expect(payloads).toEqual(['encrypted payload', 'encrypted payload'])
+  })
+
+  it('redirects to /login?error= instead of ?message= when refresh fails with 401', async () => {
+    const locationMock = { href: '/home' }
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: locationMock,
+    })
+    vi.spyOn(axios, 'post').mockRejectedValue(httpError(401))
+    api.defaults.adapter = vi.fn(config => Promise.reject(httpError(401, config)))
+
+    await expect(api.get('/api/user')).rejects.toBeDefined()
+
+    expect(clearClientAuthState).toHaveBeenCalledTimes(1)
+    expect(locationMock.href).toBe(
+      '/login?error=' + encodeURIComponent('Your session has expired. Please log in again.'),
+    )
+  })
+
+  it('redirects immediately with deactivation error and skips refresh when 401 returns ACCOUNT_INACTIVE', async () => {
+    const locationMock = { href: '/home' }
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: locationMock,
+    })
+    const refreshSpy = vi.spyOn(axios, 'post')
+    api.defaults.adapter = vi.fn(config =>
+      Promise.reject(
+        httpError(401, config, {
+          code: 'ACCOUNT_INACTIVE',
+          message: 'Your account has been deactivated. Please contact your administrator.',
+        }),
+      ),
+    )
+
+    await expect(api.get('/api/user')).rejects.toBeDefined()
+
+    expect(refreshSpy).not.toHaveBeenCalled()
+    expect(clearClientAuthState).toHaveBeenCalledTimes(1)
+    expect(locationMock.href).toBe(
+      '/login?error=' +
+        encodeURIComponent('Your account has been deactivated. Please contact your administrator.'),
+    )
   })
 })

@@ -40,5 +40,6 @@ export function isAuthenticatedClientSide(): boolean {
 
 export function clearClientAuthState(): void {
   localStorage.removeItem('user')
+  sessionStorage.removeItem('password_change_context')
   document.cookie = 'is_authenticated=; Max-Age=0; path=/; SameSite=Strict'
 }

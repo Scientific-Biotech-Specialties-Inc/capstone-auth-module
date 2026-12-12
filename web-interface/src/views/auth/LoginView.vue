@@ -3,8 +3,9 @@ import { ref, reactive, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuth } from '@/composables/useAuth'
 import { useToast } from '@/composables/useToast'
+import { clearClientAuthState } from '@/utils/authState'
 import { isAllowedRedirectUrl } from '@/utils/redirectValidation'
-import { Eye, EyeOff, Loader2, ArrowLeft, Mail, Lock, ShieldCheck } from 'lucide-vue-next'
+import { Eye, EyeOff, Loader2, ArrowLeft, Mail, Lock } from 'lucide-vue-next'
 import ForgotPasswordModal from '@/views/auth/ForgotPassword.vue'
 
 const router = useRouter()
@@ -19,11 +20,13 @@ const {
 } = useAuth()
 
 onMounted(() => {
-  if (route.query.error) {
+  const rawError = Array.isArray(route.query.error) ? route.query.error[0] : route.query.error
+  if (typeof rawError === 'string' && rawError.trim()) {
+    generalError.value = rawError
     addToast({
-      message: route.query.error as string,
+      message: rawError,
       type: 'error',
-      duration: 5000,
+      duration: 6000,
     })
 
     // Clean up the URL so it doesn't persist on refresh
@@ -32,11 +35,12 @@ onMounted(() => {
     router.replace({ query })
   }
 
-  if (route.query.message) {
+  const rawMessage = Array.isArray(route.query.message) ? route.query.message[0] : route.query.message
+  if (typeof rawMessage === 'string' && rawMessage.trim()) {
     addToast({
-      message: route.query.message as string,
+      message: rawMessage,
       type: 'success',
-      duration: 5000,
+      duration: 4000,
     })
 
     const query = { ...route.query }
@@ -63,6 +67,24 @@ const handleLogin = async () => {
   const result = await login(form)
 
   if (result.success && result.user) {
+    const userRecord = result.user as Record<string, unknown>
+    if (userRecord.is_active === false && userRecord.is_password_changed !== false) {
+      clearClientAuthState()
+      const deactivatedMessage = 'Your account has been deactivated. Please contact your administrator.'
+      generalError.value = deactivatedMessage
+      addToast({
+        message: deactivatedMessage,
+        type: 'error',
+        duration: 6000,
+      })
+      return
+    }
+
+    if (userRecord.is_password_changed === false || userRecord.password_expired === true) {
+      router.push('/force-change-password')
+      return
+    }
+
     // Idempotent SSO bounce: fire at most once.
     if (hasRedirected.value) {
       return
@@ -84,7 +106,7 @@ const handleLogin = async () => {
     addToast({
       message: generalError.value,
       type: 'error',
-      duration: 5000,
+      duration: 6000,
     })
   }
 }
@@ -180,7 +202,7 @@ const handleLogin = async () => {
                 @click="togglePassword"
                 aria-label="Toggle password visibility"
               >
-                <Eye v-if="!showPassword" :size="18" />
+                <Eye v-if="showPassword" :size="18" />
                 <EyeOff v-else :size="18" />
               </button>
             </div>
@@ -197,12 +219,6 @@ const handleLogin = async () => {
             <span>{{ isLoading ? 'Signing in...' : 'Sign In' }}</span>
           </button>
         </form>
-
-        <!-- SECURITY NOTICE -->
-        <div class="security-footer">
-          <ShieldCheck :size="16" class="security-icon" />
-          <span>Protected by SBSI Central Identity Authority</span>
-        </div>
       </div>
     </div>
 
@@ -563,21 +579,6 @@ const handleLogin = async () => {
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
-}
-
-/* Security Notice */
-.security-footer {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  font-size: 12px;
-  color: #8d8b8f;
-  margin-top: 28px;
-}
-
-.security-icon {
-  color: #10b981;
 }
 
 /* --------------------------------------------------------------------------

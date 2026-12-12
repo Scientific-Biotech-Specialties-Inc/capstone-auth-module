@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Helpers\CookieHelper;
+use App\Http\Requests\ChangePasswordRequest;
 use App\Http\Requests\ResetPasswordRequest;
 use App\Models\User;
 use App\Services\AuthService;
@@ -97,8 +98,6 @@ class AuthController extends Controller
 
     public function login(Request $request)
     {
-        Log::info('Login Attempt Data:', $request->all());
-
         $request->merge([
             'email' => trim($request->input('email', '')),
         ]);
@@ -123,6 +122,10 @@ class AuthController extends Controller
             'user' => $result['user'],
             'permissions' => $result['permissions'],
             'password_change_required' => $result['password_change_required'],
+            'password_change_reason' => $result['password_change_reason'],
+            'password_change_expires_at' => $result['password_change_expires_at'],
+            'force_change_window_minutes' => $result['force_change_window_minutes'],
+            'min_password_length' => $result['min_password_length'],
         ])->withCookie(
             CookieHelper::makeAuthCookie('session_id', $result['session_id'], 60 * 24 * 30)
         )->withCookie(
@@ -280,33 +283,41 @@ class AuthController extends Controller
         return response()->json(['valid' => false, 'message' => 'Invalid password.'], 400);
     }
 
-    public function changePassword(Request $request)
+    public function changePassword(ChangePasswordRequest $request)
     {
-        $request->validate([
-            'current_password' => ['required', 'string', 'max:255'],
-            'new_password' => [
-                'required',
-                'string',
-                'min:12',
-                'max:255',
-                'regex:/[A-Z]/',
-                'regex:/[0-9]/',
-                'regex:/[!@#$%^&*(),.?":{}|<>]/',
-            ],
-        ], [
-            'new_password.regex' => 'The password must contain at least one uppercase letter, one number, and one special character.',
-            'new_password.min' => 'The password must be at least 12 characters.',
-        ]);
+        $hadAccessToken = (bool) ($request->bearerToken() ?: $request->cookie('access_token'));
 
-        $this->authService->changePassword(
+        $result = $this->authService->changePassword(
             $request->user(),
             $request->current_password,
             $request->new_password,
-            $request->ip(),
-            $request->userAgent()
+            $request->ip() ?? '127.0.0.1',
+            $request->userAgent() ?? '',
+            !$hadAccessToken
         );
 
-        return response()->json(['message' => 'Password has been successfully updated.']);
+        $response = response()->json([
+            'message' => 'Password has been successfully updated.',
+            'user' => $result['user'],
+            'token' => $result['access_token'],
+            'access_token' => $result['access_token'],
+        ]);
+
+        if ($result['access_token']) {
+            $response->withCookie(
+                CookieHelper::makeAuthCookie('access_token', $result['access_token'], 60 * 24)
+            )->withCookie(
+                CookieHelper::makeStatusCookie('is_authenticated', 'true', 60 * 24 * 30)
+            );
+        }
+
+        if ($result['refresh_token']) {
+            $response->withCookie(
+                CookieHelper::makeAuthCookie('refresh_token', $result['refresh_token'], 60 * 24 * 30)
+            );
+        }
+
+        return $response;
     }
 
     public function updateProfile(Request $request)

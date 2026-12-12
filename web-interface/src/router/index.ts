@@ -3,7 +3,7 @@ import LandingPage from "../views/LandingPage.vue";
 import LoginView from "../views/auth/LoginView.vue";
 import ErrorScreen from "@/components/common/ErrorScreen.vue";
 import { clearClientAuthState, isAuthenticatedClientSide } from "@/utils/authState";
-import { canAccessAdmin } from "@/utils/role";
+import { canAccessAdmin, isSuperAdmin } from "@/utils/role";
 import { useAuth } from "@/composables/useAuth";
 import type { FetchCurrentUserResult } from "@/composables/useAuth";
 import { toast } from "@/composables/useToast";
@@ -106,6 +106,13 @@ const routes = [
         component: () =>
           import("../components/audit/AuditTrailManagement.vue"),
       },
+      {
+        path: "password-policy",
+        name: "admin-password-policy",
+        meta: { requiresSuperAdmin: true },
+        component: () =>
+          import("../components/settings/PasswordPolicyManagement.vue"),
+      },
     ],
   },
   {
@@ -161,8 +168,27 @@ router.beforeEach(async (to, _from, next) => {
   }
   const isAuthenticated = isAuthenticatedClientSide();
 
+  if (
+    isAuthenticated &&
+    user &&
+    (user as Record<string, unknown>).is_active === false &&
+    (user as Record<string, unknown>).is_password_changed !== false
+  ) {
+    clearClientAuthState();
+    if (to.name === "login") {
+      next();
+    } else {
+      next({
+        name: "login",
+        query: { error: "Your account has been deactivated. Please contact your administrator." },
+      });
+    }
+    return;
+  }
+
   const requiresAuth = to.matched.some((record) => record.meta.requiresAuth);
   const requiresAdmin = to.matched.some((record) => record.meta.requiresAdmin);
+  const requiresSuperAdmin = to.matched.some((record) => record.meta.requiresSuperAdmin);
 
   const guestOnlyRoutes = [
     "landing",
@@ -228,7 +254,8 @@ router.beforeEach(async (to, _from, next) => {
   if (
     isAuthenticated &&
     user &&
-    (user as Record<string, unknown>).is_password_changed === false &&
+    ((user as Record<string, unknown>).is_password_changed === false ||
+      (user as Record<string, unknown>).password_expired === true) &&
     to.name !== "force-change-password" &&
     to.name !== "logout"
   ) {
@@ -243,6 +270,12 @@ router.beforeEach(async (to, _from, next) => {
     );
     clearClientAuthState();
     next({ name: "login" });
+    return;
+  }
+
+  if (requiresSuperAdmin && !isSuperAdmin(user)) {
+    toast.error("Access Denied: Only Super Admin can manage password policy settings.");
+    next({ name: "admin-dashboard" });
     return;
   }
 
@@ -263,6 +296,7 @@ const TITLE_MAP: Record<string, string> = {
   'admin-role-management': 'Role Management',
   'admin-permission-management': 'Permission Management',
   'admin-department-management': 'Department Management',
+  'admin-password-policy': 'Password Policy',
   'not-found': 'Page not found',
 };
 

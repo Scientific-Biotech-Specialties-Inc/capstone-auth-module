@@ -125,7 +125,8 @@ class PasswordResetTest extends TestCase
 
         $response = $this->postJson('/api/reset-password', [
             'token' => $tokenPlain,
-            'password' => 'NewPass123!@#'
+            'password' => 'NewPass123!@#',
+            'password_confirmation' => 'NewPass123!@#',
         ]);
 
         $response->assertStatus(200);
@@ -171,7 +172,8 @@ class PasswordResetTest extends TestCase
 
         $response = $this->postJson('/api/reset-password', [
             'token' => $tokenPlain,
-            'password' => 'BrandNewPass123!@#'
+            'password' => 'BrandNewPass123!@#',
+            'password_confirmation' => 'BrandNewPass123!@#',
         ]);
 
         $response->assertStatus(200);
@@ -197,7 +199,8 @@ class PasswordResetTest extends TestCase
 
         $response = $this->postJson('/api/reset-password', [
             'token' => $tokenPlain,
-            'password' => 'NewPass123!@#'
+            'password' => 'NewPass123!@#',
+            'password_confirmation' => 'NewPass123!@#',
         ]);
 
         $response->assertStatus(400);
@@ -218,7 +221,8 @@ class PasswordResetTest extends TestCase
 
         $response = $this->postJson('/api/reset-password', [
             'token' => $tokenPlain,
-            'password' => 'NewPass123!@#'
+            'password' => 'NewPass123!@#',
+            'password_confirmation' => 'NewPass123!@#',
         ]);
 
         $response->assertStatus(400);
@@ -228,10 +232,80 @@ class PasswordResetTest extends TestCase
     {
         $response = $this->postJson('/api/reset-password', [
             'token' => 'dummy',
-            'password' => 'weak'
+            'password' => 'weak',
+            'password_confirmation' => 'weak',
         ]);
 
         $response->assertStatus(422)
                  ->assertJsonValidationErrors(['password']);
+    }
+
+    public function test_reset_password_activates_never_activated_user(): void
+    {
+        $user = User::create([
+            'email' => 'never-activated@example.com',
+            'is_active' => false,
+            'is_password_changed' => false,
+        ]);
+
+        DB::table('user_credentials')->insert([
+            'user_id' => $user->id,
+            'password_hash' => Hash::make('TempPass123!'),
+            'must_change_password' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $tokenPlain = Str::random(64);
+        DB::table('password_reset_tokens')->insert([
+            'user_id' => $user->id,
+            'token_hash' => hash('sha256', $tokenPlain),
+            'expires_at' => now()->addMinutes(15),
+            'created_at' => now(),
+        ]);
+
+        $this->postJson('/api/reset-password', [
+            'token' => $tokenPlain,
+            'password' => 'ActivatedPass123!',
+            'password_confirmation' => 'ActivatedPass123!',
+        ])->assertStatus(200);
+
+        $user->refresh();
+        $this->assertTrue((bool) $user->is_active);
+        $this->assertTrue((bool) $user->is_password_changed);
+    }
+
+    public function test_reset_password_does_not_reactivate_admin_deactivated_user(): void
+    {
+        $user = User::create([
+            'email' => 'deactivated-by-admin@example.com',
+            'is_active' => false,
+            'is_password_changed' => true,
+        ]);
+
+        DB::table('user_credentials')->insert([
+            'user_id' => $user->id,
+            'password_hash' => Hash::make('OldPass123!@#'),
+            'must_change_password' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $tokenPlain = Str::random(64);
+        DB::table('password_reset_tokens')->insert([
+            'user_id' => $user->id,
+            'token_hash' => hash('sha256', $tokenPlain),
+            'expires_at' => now()->addMinutes(15),
+            'created_at' => now(),
+        ]);
+
+        $this->postJson('/api/reset-password', [
+            'token' => $tokenPlain,
+            'password' => 'NewResetPass123!',
+            'password_confirmation' => 'NewResetPass123!',
+        ])->assertStatus(200);
+
+        $user->refresh();
+        $this->assertFalse((bool) $user->is_active);
     }
 }

@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AdminAuditLogController;
 use App\Http\Controllers\AdminDashboardController;
+use App\Http\Controllers\AdminPasswordPolicyController;
 use App\Http\Controllers\AdminUserController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BranchController;
@@ -17,25 +18,15 @@ use App\Http\Controllers\RoleController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/encryption-key', [AuthController::class, 'getEncryptionKey']);
+Route::get('/password-policy', [AdminPasswordPolicyController::class, 'publicSummary']);
 Route::post('/webhooks/brevo', BrevoWebhookController::class);
 Route::post('/login', [AuthController::class, 'login'])->name('login')->middleware(['throttle:auth', 'decrypt.rsa:password']);
 Route::post('/refresh', [AuthController::class, 'refresh']);
 Route::post('/logout', [AuthController::class, 'logout']);
 Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:auth');
 Route::post('/reset-password', [AuthController::class, 'resetPassword'])->middleware(['throttle:auth', 'decrypt.rsa:password,password_confirmation']);
-
-// Password change is the self-activation path for inactive (not yet
-// activated) accounts — changePassword() flips is_active on success — so
-// it must NOT sit behind the active.session check (which would 401 with
-// "User account is inactive" before the controller ever runs). auth:api
-// still identifies the caller, and the current password is verified
-// inside the service. No privilege change: callers can only ever touch
-// their own account.
-Route::middleware(['auth:api'])->group(function () {
-    Route::post('/me/password', [AuthController::class, 'changePassword'])->middleware('decrypt.rsa:current_password,new_password,new_password_confirmation');
-});
 Route::get('/verify-email', [AuthController::class, 'verifyEmail']);
-Route::post('/me/password', [AuthController::class, 'changePassword'])->middleware(['password.change.session', 'active.session', 'decrypt.rsa:current_password,new_password,new_password_confirmation']);
+Route::post('/me/password', [AuthController::class, 'changePassword'])->middleware(['throttle:auth', 'password.change.session', 'active.session', 'decrypt.rsa:current_password,new_password,new_password_confirmation']);
 
 Route::get('/internal/audit-logs', [InternalAuditLogController::class, 'index']);
 Route::post('/internal/verify-token', InternalVerifyTokenController::class);
@@ -94,10 +85,16 @@ Route::middleware(['auth:api', 'active.session', 'require.password.change', 'can
     Route::get('roles/{id}/permissions', [RoleController::class, 'permissions']);
     Route::post('roles/{id}/permissions', [RoleController::class, 'syncPermissions']);
 
-    // Delegation oversight — IT/System admins can view all delegations and
-    // revoke any of them, but do not create delegations on others' behalf.
+    // Delegation oversight — IT/System admins can view all delegations,
+    // create proxy delegations for missing holders, and revoke any of them.
     Route::get('delegations', [DelegationController::class, 'index']);
+    Route::post('delegations', [DelegationController::class, 'adminStore']);
     Route::delete('delegations/{id}', [DelegationController::class, 'adminRevoke']);
+});
+
+Route::middleware(['auth:api', 'active.session', 'require.password.change', 'can:manage-password-policy'])->prefix('admin')->group(function () {
+    Route::get('password-policy', [AdminPasswordPolicyController::class, 'show']);
+    Route::put('password-policy', [AdminPasswordPolicyController::class, 'update']);
 });
 
 Route::middleware(['auth:api', 'active.session', 'require.password.change', 'can:manage-departments'])->prefix('admin')->group(function () {

@@ -67,17 +67,17 @@ describe('AdminLayout', () => {
     expect(mainWrapper.classes()).toContain('pl-0')
 
     // No backdrop initially
-    expect(wrapper.find('[aria-hidden="true"]').exists()).toBe(false)
+    expect(wrapper.find('div[aria-hidden="true"]').exists()).toBe(false)
 
     // Toggle sidebar on mobile -> opens overlay drawer + backdrop
     await wrapper.find('button[title="Toggle Sidebar"]').trigger('click')
     expect(aside.classes()).toContain('translate-x-0')
-    expect(wrapper.find('[aria-hidden="true"]').exists()).toBe(true)
+    expect(wrapper.find('div[aria-hidden="true"]').exists()).toBe(true)
 
     // Close via mobile close button
     await wrapper.find('button[aria-label="Close sidebar"]').trigger('click')
     expect(aside.classes()).toContain('-translate-x-full')
-    expect(wrapper.find('[aria-hidden="true"]').exists()).toBe(false)
+    expect(wrapper.find('div[aria-hidden="true"]').exists()).toBe(false)
   })
 
   it('opens notifications dropdown when notification bell is clicked', async () => {

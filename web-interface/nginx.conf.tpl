@@ -16,6 +16,8 @@ server {
     }
 
     # Auth API gateway (same-origin /api -> auth-api, token from header or cookie)
+    # Upstream is hardcoded: bicep does not inject AUTH_API_URL into auth-web
+    # (only into the gateway), and an empty proxy_pass crash-loops nginx.
     location /api/ {
         set $auth_header $http_authorization;
         if ($cookie_access_token) {
@@ -25,7 +27,7 @@ server {
         proxy_set_header Cookie $http_cookie;
         proxy_set_header Host $proxy_host;
         proxy_set_header X-Forwarded-Host $host;
-        proxy_pass ${AUTH_API_URL};
+        proxy_pass http://auth-api:8000;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
